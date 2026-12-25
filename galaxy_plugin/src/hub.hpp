@@ -207,6 +207,9 @@ public:
     json mind_hourly(int limit = 50);
     json mind_requests(int limit = 50);
 
+    // Simulated phone app screen state sync (maintenance phone runtime)
+    json set_phone_screen_state(const json& body);
+
     // Model routing assignments (main AI + maintenance agents) and clean reset
     json model_assignments();
     json set_model_assignments(const json& body);

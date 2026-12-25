@@ -174,7 +174,20 @@ json PersonHub::phone_prompt_locked(const std::string& thread_id) {
         if (st == "pending" || st == "delivered" || st == "replied") msgs.push_back(m);
         if (msgs.size() >= 8) break;
     }
-    out["state"] = summary.value("state", json::object());
+    json st_now = summary.value("state", json::object());
+    out["state"] = st_now;
+    out["screen"] = jstr(st_now, "screen", "on");
+    out["app"] = jstr(st_now, "app", "");
+    out["screen_title"] = jstr(st_now, "screen_title", "");
+    json slines = json::array();
+    if (st_now.value("screen_lines", json::array()).is_array()) {
+        for (const auto& v : st_now["screen_lines"]) {
+            if (v.is_string() && slines.size() < 10) slines.push_back(utf8_truncate(v.get<std::string>(), 80));
+        }
+    }
+    out["screen_lines"] = slines;
+    out["app_badges"] = st_now.value("app_badges", json::object());
+    out["popups"] = st_now.value("popups", json::array());
     out["pending"] = summary.value("pending", 0);
     out["unanswered"] = summary.value("unanswered", 0);
     out["messages"] = msgs;
@@ -382,12 +395,13 @@ json PersonHub::execute_action_locked(const std::string& raw_intent, const std::
         json del = phone_deliver_pending_locked("take_phone");
         int n = del.value("count", 0);
         json st = phone_state_locked(db_);
-        st["screen"] = "on";
+        std::string cur_screen = jstr(st, "screen", "home");
+        if (cur_screen != "app" && cur_screen != "chat") st["screen"] = "on";
         st["unread"] = pending_count_locked(db_);
         set_phone_state_locked(db_, st, now);
         json effects = res.value("effects", json::object());
         effects["location"] = "held";
-        effects["screen"] = "on";
+        effects["screen"] = st["screen"];
         effects["delivered"] = n;
         effects["message_ids"] = [&]() {
             json ids = json::array();
@@ -413,7 +427,8 @@ json PersonHub::execute_action_locked(const std::string& raw_intent, const std::
         json del = phone_deliver_pending_locked("phone_look");
         int n = del.value("count", 0);
         json st = phone_state_locked(db_);
-        st["screen"] = "on";
+        std::string prev_screen = jstr(st, "screen", "home");
+        if (prev_screen != "app" && prev_screen != "chat") st["screen"] = "on";
         st["unread"] = pending_count_locked(db_);
         set_phone_state_locked(db_, st, now);
         // Show newly delivered + still-unanswered messages so the observation (and
@@ -453,11 +468,31 @@ json PersonHub::execute_action_locked(const std::string& raw_intent, const std::
         }();
         effects["unanswered"] = unanswered_count_locked(db_);
         effects["screen"] = "on";
+        // Include simulated phone screen lines (B站播放器/浏览器当前屏/QQ 聊天列表等),
+        // bounded to 8 lines * 70 chars, so phone_look shows what is on screen.
+        json slines = json::array();
+        if (st.value("screen_lines", json::array()).is_array()) {
+            for (const auto& v : st["screen_lines"]) {
+                if (v.is_string() && slines.size() < 8) slines.push_back(utf8_truncate(v.get<std::string>(), 70));
+            }
+        }
+        std::string app_name = jstr(st, "app", "");
+        std::string stitle = jstr(st, "screen_title", "");
+        if (!slines.empty() || !stitle.empty()) {
+            observation += "｜当前手机屏幕" + (app_name.empty() ? "" : "（" + app_name + "）") +
+                          (stitle.empty() ? "" : "：" + stitle);
+            for (const auto& ln : slines) observation += "；" + ln.get<std::string>();
+            effects["screen_lines"] = slines;
+        }
+        effects["app"] = app_name;
+        effects["screen_title"] = stitle;
         res["effects"] = effects;
-        res["observation"] = observation;
+        res["observation"] = utf8_truncate(observation, 900);
         res["delivered"] = del.value("delivered", json::array());
         res["delivered_event_ids"] = del.value("event_ids", json::array());
         res["messages"] = recent;
+        res["screen_lines"] = slines;
+        res["screen_title"] = stitle;
         return res;
     }
     if (intent == "phone_reply") {

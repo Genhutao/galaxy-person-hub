@@ -451,7 +451,8 @@ json WorldStore::execute(const std::string& raw_intent, const std::string& raw_t
             auto phone = get_object("phone");
             json state = phone ? phone->value("state", json::object()) : json::object();
             if (!state.is_object()) state = json::object();
-            state["screen"] = "on";
+            std::string cur_screen = jstr(state, "screen", "home");
+            if (cur_screen != "app" && cur_screen != "chat") state["screen"] = "on";
             db.exec("UPDATE world_objects SET state_json=?, version=version+1, updated_at=? WHERE id='phone'",
                     json::array({jdump(state), now}));
             effects = {{"unread", state.value("unread", 0)}};

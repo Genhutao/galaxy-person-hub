@@ -30,7 +30,7 @@ python -m pytest tests/test_galaxy_plugin.py tests/test_memory_kb_hybrid.py test
 node --test tests/test_dsh_plugin.mjs
 ```
 
-- 回归：插件 pytest **176 passed**；仓库 `tests/` 全量 1563 passed/2 skipped/1 无关旧失败；DSH **29 passed**；selftest **14 组 ALL PASSED**；真实 DeepSeek `deepseek-flash` 与 Chromium 实测通过。
+- 回归：插件 pytest **191 passed**；仓库 `tests/` 全量 1563 passed/2 skipped/1 无关旧失败；DSH **32 passed**；selftest **14 组 ALL PASSED**；真实 DeepSeek `deepseek-flash` 与 Chromium 实测通过。
 - 交付包：[`dist/galaxy-person-plugin-1.0.0.zip`](dist/galaxy-person-plugin-1.0.0.zip)、[`dist/dsh-galaxy-person-1.0.0.zip`](dist/dsh-galaxy-person-1.0.0.zip)、[`dist/galaxy-person-hub-1.0.0-win64.zip`](dist/galaxy-person-hub-1.0.0-win64.zip)；校验见 [`dist/SHA256SUMS.txt`](dist/SHA256SUMS.txt)。
 - 维护层面板截图：[`galaxy_plugin/docs/screenshots/memory_maintenance_panel.png`](galaxy_plugin/docs/screenshots/memory_maintenance_panel.png)。
 
@@ -40,6 +40,15 @@ node --test tests/test_dsh_plugin.mjs
 - **模型分配桥接**：下拉列表来自 DSH Host `ctx.llm` 当前模型目录（`/api/galaxy/_dsh/models`）；主 AI 与 9 个维护 agent 各自选择模型后，Hub 通过 DSH Host 的 OpenAI 兼容桥（`/api/galaxy/_dsh/v1/chat/completions` → `ctx.llm.prepareCall`）调用所选模型，无需另填 API Key；评审模型失败 fail-closed，其余回退规则/上游。
 - **思考强度（reasoning_effort）**：主 AI 与 9 个维护 agent 均可独立设置思考强度（按所选模型能力列出 off/low/medium/high/max 等），支持一键批量应用到全部 Agent 或主 AI + 全部 Agent；模型不支持该档位时桥接自动回退模型默认强度并在回执注明。
 - 新增测试 `tests/test_model_assignments.py`（主模型路由、L2/KB/评审 LLM、评审失败 fail-closed、reset 保留模型设置）。
+
+## 手机兼容层与 QQ / B站 / 浏览器 App（本次新增）
+
+- **维护层 Phone Runtime Sidecar**（`galaxy_plugin/phone_runtime/`，独立 Python 进程，默认 `127.0.0.1:18094`）：统一 App Manifest / 角标（未读、`@我`）/ 弹窗（群公告、`@我`）/ 屏幕行硬上限；所有重工具（ffmpeg HTTP Range 抽帧、Whisper 字幕转写、Playwright 网页读取、NeroNet 与 yt-dlp 下载更新）都在维护层执行。
+- **QQ App（第一个接入 App，NeroNet 2.3.3）**：DSH 侧栏常驻「QQ 登录管理」专栏（官方登录窗口二维码截图直显、启动无头后台桥、一键下载/更新最新版）。原生机制如实说明：NeroNet 桥 Node 进程后台无头运行，Windows 官方 QQ 本体必须图形窗口扫码（原生 `login-qr` 仅 Linux X11），默认用 `-AdminPid` 保护个人 QQ 不注入，显式 `BotPid + confirm_inject` 才注入小号。OneBot v11 事件进模拟手机红点/`@我`/公告弹窗，并经 Hub `/api/ingress/qq` 受手机门控；发送统一走 Hub Outbox → OneBot HTTP 限速投递 → 回写 `/deliver` 回执。
+- **B站 App**：热门/关键词刷视频 feed；严格真实墙钟预算桶（初始 20 秒缓冲 + 按倍速随真实时间回填，单次步长 ≤20s，并发连点也绝不可能一秒看完视频）+ 已播窗口抽帧拼图 + CC 字幕窗口切片或本地 Whisper（默认 tiny）区间转写；`yt-dlp` 自更新、B站扫码登录。
+- **浏览器 App**：搜索每次推 10 条标题 → 往下滑翻批（最多 5 批）→ 点开只给第 1 屏（≤10 行/约 1100 字）→ 往下滑逐屏推进；SSRF 内网拦截；Bing 跳转链接解码还原真实域名。
+- **DSH 模拟手机可视化**（新 Tab「手机 App」）：拟真机身、状态栏、App 图标红点与 `@` 角标、群公告/AT 弹窗、QQ 会话气泡、B站播放器帧画面+字幕条+进度、浏览器标题列表与逐屏正文；人类操作 `actor=human` 不会给 AI 绕过 Hub 手机 `held` 门控。
+- **文档**：`galaxy_plugin/docs/PHONE_COMPATIBILITY_PLAN.md`（用户想法结构化总结 + 风控/原生事实 + 防秒看预算桶设计 + 后续优化建议）。新增测试 `test_phone_runtime.py`（14）与 `test_phone_sim_state.py`（1），全量 **191 passed**、DSH **32 passed**。NeroNet 专有二进制与 yt-dlp 不入库、不二次分发（仅本机官方下载）。
 
 ## 已知缺口（如实记录）
 

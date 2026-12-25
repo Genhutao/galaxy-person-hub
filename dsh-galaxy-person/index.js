@@ -4,7 +4,7 @@
  * Contract: galaxy_plugin/API.md (v1.0). The C++ service owns persona, world,
  * memory, action ledger, outbox and the event log; this plugin is a thin adapter:
  *
- *   - 21 `galaxy_*` tools by default (11 in layered mode; ctx.tools.register, `inject = ['tools']`)
+ *   - 24 `galaxy_*` tools by default (12 in layered mode; ctx.tools.register, `inject = ['tools']`)
  *   - `agent/pre-step` -> POST /api/dsh/prepare (<= ~900 ms, cached per agent/session)
  *   - `systemPrompt.section` -> compact 【Galaxy 人格中枢】 block from the cache
  *   - `assistant/message` + `session/event` -> POST /api/dsh/observe (fire-and-forget)
@@ -16,8 +16,9 @@
  */
 import { createHash, randomUUID } from 'node:crypto'
 import { spawn } from 'node:child_process'
-import { existsSync, readFileSync, statSync } from 'node:fs'
-import { dirname, join, resolve } from 'node:path'
+import { createWriteStream, existsSync, mkdirSync, readFileSync, statSync, openSync, closeSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { basename, dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 export const name = 'dsh-galaxy-person'
@@ -67,6 +68,11 @@ const DEFAULTS = {
   // (plus read-only galaxy_environment).
   layered: false,
   autoStart: true,
+  phoneRuntimeEnabled: true,
+  phoneRuntimeUrl: 'http://127.0.0.1:18094',
+  phoneRuntimeAutoStart: true,
+  phoneRuntimePython: '',
+  phoneRuntimePackageDir: '',
   binaryPath: '',
   // Optional pinned SHA-256 for an explicit binaryPath; the bundled bin/ binary is
   // always verified against bin/galaxy_person.exe.sha256 before auto-start.
@@ -178,6 +184,19 @@ function resolveConfig(raw = {}) {
   cfg.backend = parsed
 
   cfg.autoStart = input.autoStart === undefined ? DEFAULTS.autoStart : Boolean(input.autoStart)
+  cfg.phoneRuntimeEnabled = input.phoneRuntimeEnabled === undefined ? DEFAULTS.phoneRuntimeEnabled : Boolean(input.phoneRuntimeEnabled)
+  const rawPhoneUrl = envStr('GALAXY_PHONE_RUNTIME_URL') || String(input.phoneRuntimeUrl || '').trim() || DEFAULTS.phoneRuntimeUrl
+  try {
+    const parsedPhone = new URL(rawPhoneUrl)
+    cfg.phoneRuntimeUrl = parsedPhone.protocol === 'http:' || parsedPhone.protocol === 'https:'
+      ? rawPhoneUrl.replace(/\/+$/, '')
+      : DEFAULTS.phoneRuntimeUrl
+  } catch {
+    cfg.phoneRuntimeUrl = DEFAULTS.phoneRuntimeUrl
+  }
+  cfg.phoneRuntimeAutoStart = input.phoneRuntimeAutoStart === undefined ? DEFAULTS.phoneRuntimeAutoStart : Boolean(input.phoneRuntimeAutoStart)
+  cfg.phoneRuntimePython = String(input.phoneRuntimePython || '').trim() || envStr('GALAXY_PYTHON_EXE') || 'python'
+  cfg.phoneRuntimePackageDir = envStr('GALAXY_PHONE_RUNTIME_PKG') || String(input.phoneRuntimePackageDir || '').trim()
   cfg.binaryPath = envStr('GALAXY_PERSON_BIN') || String(input.binaryPath || '').trim()
   cfg.binarySha256 = (envStr('GALAXY_PERSON_BIN_SHA256') || String(input.binarySha256 || '').trim()).toLowerCase()
   cfg.repoRoot = REPO_ROOT
@@ -1287,6 +1306,219 @@ export function apply(ctx, rawConfig = {}) {
     }
   }
 
+  // ----- Phone Runtime sidecar (maintenance-owned mobile simulator) --------
+
+  const phoneStartState = { promise: null, lastAttemptAt: 0, lastResult: null }
+  let phoneChild = null
+  let phoneLogStream = null
+
+  async function getPhoneRuntimeHealth(timeoutMs = 900) {
+    const ctrl = new AbortController()
+    const timer = setTimeout(() => { try { ctrl.abort() } catch { /* noop */ } }, timeoutMs)
+    try {
+      const response = await fetch(`${cfg.phoneRuntimeUrl}/health`, {
+        method: 'GET',
+        headers: { accept: 'application/json' },
+        signal: ctrl.signal,
+      })
+      if (!response.ok) return { reachable: response.ok || response.status > 0, healthy: false, status: response.status }
+      const data = await response.json().catch(() => null)
+      const healthy = Boolean(data && data.ok !== false && data.service === 'galaxy-phone-runtime')
+      return { reachable: true, healthy, data }
+    } catch {
+      return { reachable: false, healthy: false }
+    } finally {
+      clearTimeout(timer)
+    }
+  }
+
+  function resolvePhonePackageRoot() {
+    const candidates = [
+      cfg.phoneRuntimePackageDir,
+      envStr('GALAXY_PHONE_RUNTIME_PKG'),
+      'I:/AI-myfish-2/phone-runtime-pkg',
+      resolve(PKG_DIR, '..'),
+      REPO_ROOT,
+    ].filter(Boolean)
+    for (const candidate of candidates) {
+      try {
+        if (existsSync(join(candidate, 'galaxy_plugin', 'phone_runtime')) || existsSync(join(candidate, 'galaxy_plugin'))) {
+          return candidate
+        }
+        if (basename(candidate) === 'galaxy_plugin' && existsSync(join(candidate, 'phone_runtime'))) {
+          return dirname(candidate)
+        }
+      } catch { /* keep trying */ }
+    }
+    if (cfg.phoneRuntimePackageDir) {
+      return basename(cfg.phoneRuntimePackageDir) === 'galaxy_plugin'
+        ? dirname(cfg.phoneRuntimePackageDir)
+        : cfg.phoneRuntimePackageDir
+    }
+    return REPO_ROOT || resolve(PKG_DIR, '..')
+  }
+
+  function stopOwnedPhoneRuntime() {
+    const child = phoneChild
+    phoneChild = null
+    if (child) {
+      try { child.kill('SIGTERM') } catch { /* already exited */ }
+    }
+    if (phoneLogStream) {
+      try { phoneLogStream.end() } catch { /* noop */ }
+      phoneLogStream = null
+    }
+  }
+
+  async function startPhoneRuntimeAttempt() {
+    if (disposed || !cfg.phoneRuntimeEnabled) return { ok: false, error: 'Phone Runtime 未启用或插件已卸载' }
+    const existing = await getPhoneRuntimeHealth(1000)
+    if (existing.healthy) return { ok: true, started: false, reused: true, health: existing.data }
+    if (existing.reachable) {
+      const result = { ok: false, error: `${cfg.phoneRuntimeUrl} 上已有 HTTP 服务，但不是 galaxy-phone-runtime` }
+      emitLog('warn', `Phone Runtime 自动托管跳过：${result.error}`)
+      return result
+    }
+    if (!cfg.phoneRuntimeAutoStart) return { ok: false, error: 'phoneRuntimeAutoStart 已关闭，且运行时未连接' }
+
+    const python = cfg.phoneRuntimePython || envStr('GALAXY_PYTHON_EXE') || 'python'
+    const packageRoot = resolvePhonePackageRoot()
+    const port = (() => { try { return new URL(cfg.phoneRuntimeUrl).port || '18094' } catch { return '18094' } })()
+    const dataDir = join(cfg.home || tmpdir(), 'phone-runtime-data')
+    const args = [
+      '-m', 'galaxy_plugin.phone_runtime',
+      '--port', String(port),
+      '--hub-url', cfg.backendUrl,
+      '--data-dir', dataDir,
+      '--whisper-model', 'tiny',
+    ]
+    const logDir = join(cfg.home || tmpdir(), 'logs')
+    let logFd = null
+    try {
+      mkdirSync(logDir, { recursive: true })
+      logFd = openSync(join(logDir, 'phone-runtime.log'), 'a')
+    } catch {
+      logFd = null
+    }
+    let fdClosed = false
+    const closeLogFd = () => {
+      if (fdClosed || logFd === null) return
+      fdClosed = true
+      try { closeSync(logFd) } catch { /* noop */ }
+    }
+
+    const env = {
+      ...buildChildEnv(),
+      PATH: process.env.PATH || process.env.Path || '',
+      Path: process.env.Path || process.env.PATH || '',
+      PYTHONPATH: packageRoot + (process.env.PYTHONPATH ? (process.platform === 'win32' ? ';' : ':') + process.env.PYTHONPATH : ''),
+      PYTHONIOENCODING: 'utf-8',
+      PYTHONUTF8: '1',
+    }
+    let child
+    let exited = null
+    try {
+      child = spawn(python, args, {
+        cwd: packageRoot,
+        env,
+        detached: false,
+        windowsHide: true,
+        stdio: logFd !== null ? ['ignore', logFd, logFd] : 'ignore',
+      })
+    } catch (error) {
+      closeLogFd()
+      const result = { ok: false, error: `Phone Runtime 启动失败：${errorText(error)}` }
+      emitLog('warn', result.error)
+      return result
+    }
+    phoneChild = child
+    phoneLogStream = null
+    child.once('error', (error) => {
+      exited = { error: errorText(error) }
+      closeLogFd()
+      if (phoneChild === child) phoneChild = null
+      emitLog('warn', `Phone Runtime 子进程错误：${errorText(error)}`)
+    })
+    child.once('exit', (code, signal) => {
+      exited = { code, signal }
+      closeLogFd()
+      if (phoneChild === child) phoneChild = null
+    })
+    emitLog('info', `启动 Phone Runtime sidecar (pid=${child.pid || '?'}，port=${port}，module=galaxy_plugin.phone_runtime)`)
+
+    const deadline = Date.now() + Math.max(15000, Math.min(cfg.startWaitMs || 20000, 25000))
+    while (Date.now() < deadline && !disposed && phoneChild === child) {
+      const health = await getPhoneRuntimeHealth(800)
+      if (health.healthy) {
+        return { ok: true, started: true, pid: child.pid || 0 }
+      }
+      if (exited) break
+      await sleep(250)
+    }
+    const result = {
+      ok: false,
+      error: exited
+        ? (exited.error || `Phone Runtime 启动后退出（code=${exited.code ?? '?'}）`)
+        : `等待 Phone Runtime /health 超时（${cfg.phoneRuntimeUrl}）`,
+    }
+    emitLog('warn', `${result.error}；详情见 ${join(logDir, 'phone-runtime.log')}`)
+    return result
+  }
+
+  async function ensurePhoneRuntime() {
+    if (!cfg.phoneRuntimeEnabled || disposed) return { ok: false, error: 'Phone Runtime 未启用或插件已卸载' }
+    if (!phoneStartState.promise) {
+      const now = Date.now()
+      if (phoneStartState.lastResult && !phoneStartState.lastResult.ok && now - phoneStartState.lastAttemptAt < 15000) {
+        return { ...phoneStartState.lastResult, throttled: true }
+      }
+      phoneStartState.promise = startPhoneRuntimeAttempt()
+        .then((result) => {
+          phoneStartState.lastAttemptAt = Date.now()
+          phoneStartState.lastResult = result
+          return result
+        })
+        .catch((error) => {
+          const result = { ok: false, error: `Phone Runtime 自动托管异常：${errorText(error)}` }
+          phoneStartState.lastAttemptAt = Date.now()
+          phoneStartState.lastResult = result
+          emitLog('warn', result.error)
+          return result
+        })
+        .finally(() => { phoneStartState.promise = null })
+    }
+    return phoneStartState.promise
+  }
+
+  async function callPhoneRuntime(method, phonePath, body, options = {}) {
+    const timeoutMs = clampInt(options.timeoutMs, cfg.requestTimeoutMs, 300, 120000)
+    const ctrl = new AbortController()
+    const timer = setTimeout(() => { try { ctrl.abort() } catch { /* noop */ } }, timeoutMs)
+    try {
+      const hasBody = body !== undefined && method !== 'GET' && method !== 'HEAD'
+      const response = await fetch(`${cfg.phoneRuntimeUrl}${phonePath}`, {
+        method,
+        headers: {
+          accept: 'application/json',
+          ...(hasBody ? { 'content-type': 'application/json' } : {}),
+        },
+        body: hasBody ? JSON.stringify(body) : undefined,
+        signal: ctrl.signal,
+      })
+      const text = await response.text()
+      let data = null
+      try { data = text ? JSON.parse(text) : {} } catch { data = null }
+      if (data && typeof data === 'object' && (response.ok || data.ok === false || data.error)) return data
+      if (!response.ok) throw new Error(`HTTP ${response.status}${text ? `：${shortText(text, 160)}` : ''}`)
+      return data ?? {}
+    } catch (error) {
+      if (ctrl.signal.aborted) throw new Error(`手机运行时请求超时（${timeoutMs}ms）`)
+      throw new Error(`手机运行时未连接：${errorText(error)}`)
+    } finally {
+      clearTimeout(timer)
+    }
+  }
+
   // ----- auto-start --------------------------------------------------------
 
   function binaryCandidates() {
@@ -2038,6 +2270,90 @@ export function apply(ctx, rawConfig = {}) {
     return true
   }
 
+  async function handlePhoneProxy(req, res, method, rawRest) {
+    if (!['GET', 'POST'].includes(method)) {
+      try { res.setHeader?.('allow', 'GET, POST') } catch { /* noop */ }
+      writeJson(res, 405, { ok: false, error: `手机运行时代理仅支持 GET/POST：${method}`, code: 'METHOD_NOT_ALLOWED' })
+      return true
+    }
+    const parsedReq = new URL(String(req.url || '/'), 'http://localhost')
+    const suffix = rawRest.slice('_phone/'.length)
+    const targetUrl = `${cfg.phoneRuntimeUrl}/${suffix}${parsedReq.search || ''}`
+
+    let body = null
+    if (method === 'POST') {
+      try {
+        body = await readRequestBody(req, cfg.maxBodyBytes)
+      } catch (error) {
+        if (error?.code === 'BODY_TOO_LARGE') {
+          writeJson(res, 413, { ok: false, error: '请求体超过大小限制', code: 'PAYLOAD_TOO_LARGE' })
+          return true
+        }
+        throw error
+      }
+    }
+
+    const isMedia = suffix.startsWith('media/') || suffix === 'media'
+    const isLongAction = method === 'POST' && (suffix === 'act' || suffix.startsWith('qq/neronet/'))
+    let timeoutMs = isMedia ? 30000 : (isLongAction ? 120000 : 60000)
+    if (isLongAction) {
+      let requested = Number(parsedReq.searchParams.get('timeoutMs') || 0)
+      if (!requested && body && body.length) {
+        try { requested = Number(JSON.parse(body.toString('utf8'))?.timeoutMs || 0) } catch { /* keep default */ }
+      }
+      if (Number.isFinite(requested) && requested > 0) timeoutMs = Math.min(120000, Math.max(1000, requested))
+    }
+
+    const ctrl = new AbortController()
+    const timer = setTimeout(() => { try { ctrl.abort() } catch { /* noop */ } }, timeoutMs)
+    try {
+      const upstream = await fetch(targetUrl, {
+        method,
+        headers: {
+          accept: isMedia ? 'image/jpeg,image/png,image/*,*/*' : 'application/json, */*',
+          ...(body && body.length ? { 'content-type': String(req.headers?.['content-type'] || 'application/json') } : {}),
+        },
+        body: body && body.length ? body : undefined,
+        signal: ctrl.signal,
+        redirect: 'manual',
+      })
+      const buffer = Buffer.from(await upstream.arrayBuffer())
+      const contentType = String(upstream.headers.get('content-type') || '')
+      const isBinary = /^image\//i.test(contentType) || (isMedia && !/json/i.test(contentType)) || /application\/octet-stream/i.test(contentType)
+      if (isBinary) {
+        if (!res.writableEnded) {
+          if (!res.headersSent) {
+            res.writeHead(upstream.status, {
+              'content-type': contentType || 'application/octet-stream',
+              'cache-control': 'no-store',
+            })
+          }
+          res.end(buffer)
+        }
+        return true
+      }
+      const text = buffer.toString('utf8')
+      if (/json/i.test(contentType) || /^[\s]*[[{]/.test(text)) {
+        try {
+          const parsed = JSON.parse(text)
+          writeResponse(res, upstream.status, JSON.stringify(parsed), contentType || 'application/json; charset=utf-8')
+          return true
+        } catch { /* non-JSON passthrough below */ }
+      }
+      writeResponse(res, upstream.status, text, contentType || 'text/plain; charset=utf-8')
+      return true
+    } catch (error) {
+      writeJson(res, 502, {
+        ok: false,
+        error: `手机运行时未连接：${errorText(error)}`,
+        code: 'PHONE_RUNTIME_UNREACHABLE',
+      })
+      return true
+    } finally {
+      clearTimeout(timer)
+    }
+  }
+
   async function proxyHandler(req, res) {
     try {
       if (!proxyOriginAllowed(req)) {
@@ -2048,6 +2364,10 @@ export function apply(ctx, rawConfig = {}) {
       const urlPathname = (() => { try { return new URL(String(req.url || '/'), 'http://localhost').pathname } catch { return '' } })()
       const marker = urlPathname.indexOf(PATCH_PREFIX)
       const rawRest = (marker >= 0 ? urlPathname.slice(marker + PATCH_PREFIX.length) : urlPathname).replace(/^\/+/, '').replace(/\/+$/, '')
+      if (rawRest.startsWith('_phone/')) {
+        await handlePhoneProxy(req, res, method, rawRest)
+        return
+      }
       if (rawRest.startsWith('_dsh/')) {
         await handleDshBridge(req, res, method, rawRest)
         return
@@ -3223,6 +3543,102 @@ export function apply(ctx, rawConfig = {}) {
   // ----- concept-map projections, phone inbox & extension hook -------------
 
   registerTool({
+    name: 'galaxy_phone_act',
+    description: '在手机模拟器上执行手机应用动作（维护层 phone-runtime 执行，严格遵守屏幕行数/字符上限与视频时长预算）。外部真实消息仍受手机门控：actor=ai 时手机必须在手上（未拿手机需先用 galaxy_world_act take phone）；支持 home/open_app/back/popup_dismiss、qq.open_chat/qq.send_message（qq 发消息入 Hub Outbox 经 OneBot 投递）/bili.feed_next/bili.open_video/bili.watch_step（受真实时间预算限制，不能秒看完视频）/bili.search_video/browser.search（返回10条标题）/browser.scroll_results/browser.open_result（只给第1屏部分内容）/browser.scroll_page（往下滑一屏）/browser.back_to_results。',
+    parameters: {
+      type: 'object',
+      properties: {
+        action: { type: 'string', description: '必填：手机应用动作名，如 open_app、qq.open_chat、qq.send_message、bili.watch_step、browser.search' },
+        params: { type: 'object', additionalProperties: true, description: '可选：动作参数对象（如 {app:"qq"}、{chat_key,content,kind}、{seconds:10}、{query}、{index}）' },
+        thread_id: { type: 'string', description: '可选：归属线程；省略时使用当前 DSH 会话映射线程' },
+      },
+      required: ['action'],
+    },
+    async run(args, exec) {
+      checkAbort(exec)
+      const action = String(args.action || '').trim()
+      if (!action) throw new Error('缺少必填参数 action')
+      const threadId = toolThread(exec, args)
+      const body = cleanBody({
+        action,
+        params: isObject(args.params) ? args.params : {},
+        actor: 'ai',
+        thread_id: threadId || undefined,
+      })
+      const data = await callPhoneRuntime('POST', '/act', body, { timeoutMs: 120000 })
+      if (!data || data.ok === false) {
+        const code = String(data?.code || '')
+        const reason = String(data?.error || data?.message || data?.observation || '手机运行时返回失败')
+        const extra = code === 'phone_not_held'
+          ? '手机不在手上（AI 门控拒绝）：请先用 galaxy_world_act 执行 take phone（target:"phone"）拿到手机，再重试；未拿到前不要声称已看到或操作手机。'
+          : (code === 'pacing_budget' || data?.pacing
+            ? '触发时长预算限制（pacing_budget）：视频按真实时间推进，请稍后或用 bili.watch_step 小步推进，不能秒看完视频。'
+            : '')
+        return `失败：手机动作 ${action} 未执行成功${code ? `（${code}）` : ''}：${reason}${extra ? `\n提示：${extra}` : ''}`
+      }
+      const view = isObject(data.view_model) ? data.view_model : {}
+      const screenObj = isObject(data.screen) ? data.screen : {}
+      const linesArr = Array.isArray(data.lines) ? data.lines : (Array.isArray(view.lines) ? view.lines : (Array.isArray(screenObj.lines) ? screenObj.lines : []))
+      const screenTitle = data.screen_title || view.screen_title || view.title || screenObj.title || view.name || view.view || ''
+      const out = [`观察：${data.observation || data.message || '动作已执行'}`]
+      if (screenTitle) out.push(`当前屏幕（screen_title）：${screenTitle}${data.screen ? `；screen=${typeof data.screen === 'string' ? data.screen : shortText(JSON.stringify(data.screen), 120)}` : ''}`)
+      if (linesArr.length) out.push(`屏幕行（lines，服务端已限长）：\n${linesArr.map((line) => String(line)).join('\n')}`)
+      const pos = data.position_sec ?? view.position_sec
+      const dur = data.duration_sec ?? view.duration_sec
+      if (pos !== undefined || dur !== undefined) out.push(`播放进度：position_sec=${pos ?? '—'} / duration_sec=${dur ?? '—'}${view.speed !== undefined || data.speed !== undefined ? `；倍速=${data.speed ?? view.speed}` : ''}${view.paused !== undefined || data.paused !== undefined ? `；暂停=${data.paused ?? view.paused}` : ''}`)
+      const sheetUrl = data.sheet_url || view.sheet_url
+      if (sheetUrl) out.push(`当前画面 sheet_url=${sheetUrl}`)
+      const page = isObject(view.page) ? view.page : (isObject(data.page) ? data.page : {})
+      if (page.screen_index !== undefined || page.screen_count !== undefined) {
+        out.push(`浏览器分页：screen_index=${page.screen_index ?? '—'} / screen_count=${page.screen_count ?? '—'}；has_more=${page.has_more ?? '—'}`)
+      }
+      const pacing = data.pacing || data.pacing_note || view.pacing || view.note
+      if (pacing) out.push(`pacing 提示：${typeof pacing === 'string' ? pacing : shortText(JSON.stringify(pacing), 240)}`)
+      if (data.delivery || data.outbox_id || view.delivery) {
+        out.push(`投递状态：${shortText(JSON.stringify(data.delivery || { outbox_id: data.outbox_id, delivery: view.delivery }), 240)}`)
+      }
+      return out.join('\n')
+    },
+  })
+
+  registerTool({
+    name: 'galaxy_phone_status',
+    description: '只读查看模拟手机当前门控与屏幕状态：调用 Phone Runtime 的 GET /ai/screen（AI 门控屏幕视图，手机未拿在手上时已脱敏、不泄露屏幕内容）和 GET /qq/status（QQ/NeroNet/OneBot 桥与登录就绪状态）并返回精简摘要。手机门控规则与 galaxy_world_act 一致：操作手机前需先用 galaxy_world_act take phone 拿到手机。',
+    parameters: { type: 'object', properties: {}, required: [] },
+    async run(_args, exec) {
+      checkAbort(exec)
+      const [screenRes, qqRes] = await Promise.allSettled([
+        callPhoneRuntime('GET', '/ai/screen', undefined, { timeoutMs: 20000 }),
+        callPhoneRuntime('GET', '/qq/status', undefined, { timeoutMs: 20000 }),
+      ])
+      if (screenRes.status === 'rejected' && qqRes.status === 'rejected') {
+        throw screenRes.reason || qqRes.reason || new Error('手机运行时未连接')
+      }
+      const out = ['【模拟手机门控与状态（只读）】']
+      if (screenRes.status === 'fulfilled') {
+        const s = screenRes.value || {}
+        const held = s.held ?? s.phone?.held
+        out.push(`AI 屏幕视图（/ai/screen，已按手机门控脱敏）：${held !== undefined ? `手机held=${held}；` : ''}${shortText(JSON.stringify(s), 900) || '空视图'}`)
+      } else {
+        out.push(`AI 屏幕视图读取失败：${errorText(screenRes.reason)}`)
+      }
+      if (qqRes.status === 'fulfilled') {
+        const q = qqRes.value || {}
+        const readiness = q.readiness || {}
+        const ob = q.onebot_http || {}
+        const upd = q.update_state || {}
+        out.push(`QQ：installed=${q.installed !== false}；installed_version=${q.installed_version || '—'}；latest_version=${q.latest_version || '—'}；bridge_running=${Boolean(q.bridge_running)}`)
+        out.push(`QQ 就绪：state=${readiness.state || '—'}；ready=${Boolean(readiness.ready)}；waitingForLogin=${Boolean(readiness.waitingForLogin)}；reason=${shortText(readiness.reason || '', 120) || '—'}`)
+        out.push(`OneBot：reachable=${Boolean(ob.reachable)}；online=${Boolean(ob.online)}${ob.self_id ? `；self_id=${ob.self_id}` : ''}；更新=${upd.state || 'idle'}${upd.message ? `（${shortText(upd.message, 80)}）` : ''}`)
+      } else {
+        out.push(`QQ 状态读取失败：${errorText(qqRes.reason)}`)
+      }
+      out.push('门控提示：AI 通过 galaxy_phone_act 操作时 actor=ai，手机不在手上会被拒绝；请先用 galaxy_world_act 执行 take phone。')
+      return out.join('\n')
+    },
+  })
+
+  registerTool({
     name: 'galaxy_phone_inbox',
     description: '查看手机收件箱与外部消息门控状态（GET /api/phone?view=ai，AI 门控视图）：手机位置/是否在手、屏幕、未读数、待回复/待处理数，以及外部平台（QQ/Bilibili/微信/Telegram/Discord/Slack/电话/群聊等）消息列表（platform、sender、kind、status、content、reply_outbox_id）。外部消息先落在手机上：手机未拿在手上时 AI 视图不返回任何消息内容/数量（只提示未拿手机），也不会触发 AI；必须先 take phone（拿到后可 phone_look）才能看到；不要声称已看到/回复。可用 thread_id/status/limit 过滤；省略 thread_id 时优先使用当前 DSH 会话映射线程，仅当手机在手上且该线程没有消息时才回落全局收件箱。',
     parameters: {
@@ -3455,10 +3871,18 @@ export function apply(ctx, rawConfig = {}) {
   if (cfg.autoStart && !disposed) {
     ensureBackend({ waitMs: 0 }).catch(() => { /* auto-start is best effort */ })
   }
+  if (cfg.phoneRuntimeEnabled && cfg.phoneRuntimeAutoStart && !disposed) {
+    ensurePhoneRuntime().then((result) => {
+      if (!result?.ok) emitLog('warn', `Phone Runtime 自动托管未就绪：${result?.error || '未知原因'}（不影响主插件）`)
+    }).catch((error) => {
+      emitLog('warn', `Phone Runtime 自动托管异常：${errorText(error)}`)
+    })
+  }
 
   return function dispose() {
     if (disposed) return
     disposed = true
+    stopOwnedPhoneRuntime()
     for (const disposeListener of listenerDisposers.splice(0)) {
       try { disposeListener() } catch { /* noop */ }
     }

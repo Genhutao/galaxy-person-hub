@@ -430,7 +430,7 @@ json PersonHub::timeline(const std::string& thread_id, int limit, const std::opt
         std::string topic = jstr(e, "topic", "");
         json p = e.value("payload", json::object());
         if (topic == "phone_message_received" || topic == "phone_message_delivered" ||
-            topic == "phone_message_replied") return false;
+            topic == "phone_message_replied" || topic == "phone_screen_changed") return false;
         if (topic == "ingress_received" &&
             (jstr(p, "gated", "") == "phone" || jbool(p, "queued", false) || jbool(p, "external", false))) return false;
         if (topic == "user_message" && (jstr(p, "source", "") == "phone" || jbool(p, "external", false))) return false;

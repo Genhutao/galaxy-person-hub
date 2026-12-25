@@ -41,7 +41,9 @@ const EXPECTED_TOOLS = [
   'galaxy_persona_promote_role',
   'galaxy_persona_propose',
   'galaxy_persona_update',
+  'galaxy_phone_act',
   'galaxy_phone_inbox',
+  'galaxy_phone_status',
   'galaxy_self_core',
   'galaxy_state',
   'galaxy_timeline',
@@ -1314,6 +1316,8 @@ const MINIMAL_TOOL_ARGS = {
   galaxy_l4_gate: {},
   galaxy_memory_maintenance: {},
   galaxy_phone_inbox: {},
+  galaxy_phone_act: { action: 'qq.list_chats', params: {} },
+  galaxy_phone_status: {},
   galaxy_timeline: { limit: 10 },
   galaxy_world_model: {},
   galaxy_environment: {},
@@ -1374,14 +1378,19 @@ function validateSchemaNode(node, location, errors) {
 
 let backend
 let pluginModule
+let savedPhoneRuntimeEnv
 
 before(async () => {
+  savedPhoneRuntimeEnv = process.env.GALAXY_PHONE_RUNTIME_URL
+  delete process.env.GALAXY_PHONE_RUNTIME_URL
   backend = await createMockBackend()
   pluginModule = await import(pathToFileURL(INDEX_FILE).href)
 })
 
 after(async () => {
   if (backend) await backend.close()
+  if (savedPhoneRuntimeEnv === undefined) delete process.env.GALAXY_PHONE_RUNTIME_URL
+  else process.env.GALAXY_PHONE_RUNTIME_URL = savedPhoneRuntimeEnv
 })
 
 function freshCtx(options) {
@@ -1394,6 +1403,8 @@ function applyPlugin(config = {}, ctxOptions = {}) {
   const dispose = pluginModule.apply(mock.ctx, {
     backendUrl: backend.url,
     autoStart: false,
+    phoneRuntimeAutoStart: false,
+    phoneRuntimeUrl: 'http://127.0.0.1:1',
     ...config,
   })
   return { mock, dispose }
@@ -1405,6 +1416,8 @@ function applyAgainst(backendUrl, config = {}, ctxOptions = {}) {
   const dispose = pluginModule.apply(mock.ctx, {
     backendUrl,
     autoStart: false,
+    phoneRuntimeAutoStart: false,
+    phoneRuntimeUrl: 'http://127.0.0.1:1',
     ...config,
   })
   return { mock, dispose }
@@ -1424,7 +1437,7 @@ function observeRequests() {
   return backend.requests.filter((request) => request.method === 'POST' && request.path === '/api/dsh/observe')
 }
 
-const ENV_KEYS = ['GALAXY_PERSON_BACKEND', 'GALAXY_PERSON_BIN', 'GALAXY_PLUGIN_API_KEY', 'GALAXY_PERSON_HOME']
+const ENV_KEYS = ['GALAXY_PERSON_BACKEND', 'GALAXY_PERSON_BIN', 'GALAXY_PLUGIN_API_KEY', 'GALAXY_PERSON_HOME', 'GALAXY_PHONE_RUNTIME_URL']
 function withEnv(overrides, fn) {
   return async () => {
     const saved = {}
@@ -1573,7 +1586,7 @@ test('runtime files pass node --check', async () => {
 // 3. apply(): tools, section, route, listeners
 // ---------------------------------------------------------------------------
 
-test('apply registers the default 22 tools, prompt section, proxy route and listeners', async () => {
+test('apply registers the default 24 tools, prompt section, proxy route and listeners', async () => {
   backend.requests.length = 0
   const { mock, dispose } = applyPlugin()
   assert.deepEqual(pluginModule.inject, ['tools'])
@@ -2895,7 +2908,7 @@ test('layered mode exposes only mind-turn + read-only tools; prompt has surround
   }
 })
 
-test('default mode keeps 22 tools and still adds surroundings to the prompt', async () => {
+test('default mode keeps 24 tools and still adds surroundings to the prompt', async () => {
   backend.requests.length = 0
   const { mock, dispose } = applyPlugin()
   try {
@@ -3230,6 +3243,9 @@ test('client.js loads through mock __ModuleLoader__, requires only react, and re
     '当前时间', '今日天气', '睡眠', '今天', 'envTime', 'envWeather', 'envSleep', 'envToday']) {
     assert.ok(source.includes(marker), `surroundings panel should include ${marker}`)
   }
+  for (const marker of ['QQ 登录管理', '手机 App', 'phoneapps', 'qq/qr', 'popup_dismiss', '往下滑一屏', 'galaxy_phone_act']) {
+    assert.ok(source.includes(marker), `phone runtime UI should include ${marker}`)
+  }
   assert.ok(source.includes('approved'), 'confirm/reject API payloads')
   assert.ok(source.includes('approved: false') || source.includes('approved: true') || source.includes('{ proposal_id: id, approved }'))
   assert.ok(source.includes('/api/galaxy'), 'proxy API base referenced')
@@ -3325,4 +3341,187 @@ test('plugin still activates when webServer/systemPrompt are absent (tools + pre
   const output = await mock.tools.get('galaxy_state').execute({}, { agent })
   assert.ok(output.includes('【Galaxy 状态】'))
   dispose()
+})
+
+// ---------------------------------------------------------------------------
+// 16. Phone Runtime sidecar proxy, media passthrough and AI tools
+// ---------------------------------------------------------------------------
+
+async function createMockPhoneRuntime() {
+  const requests = []
+  const jpegBytes = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10, 0x4a, 0x46, 0x49, 0x46, 0xff, 0xd9])
+  const qqFixture = {
+    ok: true,
+    installed: true,
+    installed_version: '9.9.9',
+    latest_version: '9.9.9',
+    bridge_running: true,
+    readiness: { ready: true, state: 'ready', reason: 'OneBot online', waitingForLogin: false },
+    onebot_http: { reachable: true, online: true, self_id: '123456' },
+    admin_pid_suggestion: 9352,
+    marker: 'mock-phone-qq-status',
+  }
+  const server = http.createServer(async (req, res) => {
+    const chunks = []
+    for await (const chunk of req) chunks.push(Buffer.from(chunk))
+    const rawBody = Buffer.concat(chunks).toString('utf8')
+    let body = null
+    try { body = rawBody ? JSON.parse(rawBody) : null } catch { body = rawBody }
+    const url = new URL(req.url || '/', 'http://localhost')
+    requests.push({ method: req.method, url: req.url, path: url.pathname, query: Object.fromEntries(url.searchParams), body, rawBody })
+
+    if (req.method === 'GET' && url.pathname === '/health') {
+      res.writeHead(200, { 'content-type': 'application/json' })
+      res.end(JSON.stringify({ ok: true, service: 'galaxy-phone-runtime', version: 'mock-1' }))
+      return
+    }
+    if (req.method === 'GET' && url.pathname === '/qq/status') {
+      res.writeHead(200, { 'content-type': 'application/json' })
+      res.end(JSON.stringify(qqFixture))
+      return
+    }
+    if (req.method === 'GET' && url.pathname === '/ai/screen') {
+      res.writeHead(200, { 'content-type': 'application/json' })
+      res.end(JSON.stringify({ ok: true, held: true, location: 'held', screen: { app: 'qq', title: '测试群聊', lines: ['门控内屏幕行'] } }))
+      return
+    }
+    if (req.method === 'POST' && url.pathname === '/act') {
+      if (body?.params?.simulate === 'not_held') {
+        res.writeHead(200, { 'content-type': 'application/json' })
+        res.end(JSON.stringify({ ok: false, code: 'phone_not_held', error: '手机不在手上（AI 门控模拟）' }))
+        return
+      }
+      if (body?.params?.simulate === 'pacing') {
+        res.writeHead(200, { 'content-type': 'application/json' })
+        res.end(JSON.stringify({ ok: false, code: 'pacing_budget', error: '观看时长预算不足，不能秒看完视频' }))
+        return
+      }
+      res.writeHead(200, { 'content-type': 'application/json' })
+      res.end(JSON.stringify({
+        ok: true,
+        action: body?.action,
+        actor: body?.actor,
+        observation: '模拟手机已打开测试群聊',
+        screen_title: '测试群聊（群）',
+        lines: ['第一行：维护层屏幕文本', '第二行：有人 @我 的发言'],
+        position_sec: 12,
+        duration_sec: 60,
+        sheet_url: '/media/test.jpg',
+      }))
+      return
+    }
+    if (req.method === 'GET' && url.pathname === '/media/test.jpg') {
+      res.writeHead(200, { 'content-type': 'image/jpeg', 'cache-control': 'max-age=3600' })
+      res.end(jpegBytes)
+      return
+    }
+    res.writeHead(404, { 'content-type': 'application/json' })
+    res.end(JSON.stringify({ ok: false, error: `mock phone runtime 404: ${req.method} ${req.url}` }))
+  })
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve))
+  return {
+    url: `http://127.0.0.1:${server.address().port}`,
+    requests,
+    jpegBytes,
+    qqFixture,
+    close: () => new Promise((resolve) => {
+      try { server.closeAllConnections?.() } catch { /* noop */ }
+      server.close(() => resolve())
+    }),
+  }
+}
+
+test('Phone Runtime Host proxy forwards GET/POST to sidecar and streams binary JPEG without touching Hub', async () => {
+  const phone = await createMockPhoneRuntime()
+  const { mock, dispose } = applyPlugin({ phoneRuntimeUrl: phone.url, phoneRuntimeAutoStart: false })
+  const route = mock.routes[0]
+  const host = await hostServerFor((req, res) => route.handler(req, res))
+  try {
+    backend.requests.length = 0
+    const statusRes = await fetch(`${host.url}/api/galaxy/_phone/qq/status?probe=1`)
+    assert.equal(statusRes.status, 200)
+    assert.deepEqual(await statusRes.json(), phone.qqFixture)
+    assert.equal(phone.requests.at(-1).method, 'GET')
+    assert.equal(phone.requests.at(-1).url, '/qq/status?probe=1')
+
+    const payload = { action: 'qq.list_chats', params: { limit: 3 }, actor: 'human' }
+    const actRes = await fetch(`${host.url}/api/galaxy/_phone/act`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify(payload),
+    })
+    assert.equal(actRes.status, 200)
+    const actData = await actRes.json()
+    assert.equal(actData.ok, true)
+    assert.equal(actData.actor, 'human')
+    const upstreamAct = phone.requests.at(-1)
+    assert.equal(upstreamAct.method, 'POST')
+    assert.equal(upstreamAct.path, '/act')
+    assert.deepEqual(upstreamAct.body, payload)
+
+    const mediaRes = await fetch(`${host.url}/api/galaxy/_phone/media/test.jpg`)
+    assert.equal(mediaRes.status, 200)
+    assert.match(String(mediaRes.headers.get('content-type') || ''), /^image\/jpeg/)
+    assert.equal(mediaRes.headers.get('cache-control'), 'no-store')
+    const mediaBytes = Buffer.from(await mediaRes.arrayBuffer())
+    assert.deepEqual(mediaBytes, phone.jpegBytes, 'JPEG bytes must be forwarded verbatim, not JSON-decoded')
+    assert.equal(backend.requests.length, 0, '_phone requests must not hit the C++ Hub backend')
+  } finally {
+    dispose()
+    await host.close()
+    await phone.close()
+  }
+})
+
+test('_phone proxy reports PHONE_RUNTIME_UNREACHABLE with HTTP 502 when Phone Runtime is offline', async () => {
+  const dead = await closedPortUrl()
+  const { mock, dispose } = applyPlugin({ phoneRuntimeUrl: dead.url, phoneRuntimeAutoStart: false })
+  const host = await hostServerFor((req, res) => mock.routes[0].handler(req, res))
+  try {
+    const res = await fetch(`${host.url}/api/galaxy/_phone/qq/status`)
+    assert.equal(res.status, 502)
+    const data = await res.json()
+    assert.equal(data.ok, false)
+    assert.equal(data.code, 'PHONE_RUNTIME_UNREACHABLE')
+    assert.match(data.error, /手机运行时未连接/)
+  } finally {
+    dispose()
+    await host.close()
+  }
+})
+
+test('galaxy_phone_act and galaxy_phone_status call Phone Runtime with actor=ai and surface gating/lines', async () => {
+  const phone = await createMockPhoneRuntime()
+  const { mock, dispose } = applyPlugin({ phoneRuntimeUrl: phone.url, phoneRuntimeAutoStart: false })
+  try {
+    assert.ok(mock.tools.has('galaxy_phone_act'))
+    assert.ok(mock.tools.has('galaxy_phone_status'))
+
+    const notHeld = await mock.tools.get('galaxy_phone_act').execute({ action: 'qq.list_chats', params: { simulate: 'not_held' } }, {})
+    assert.match(notHeld, /^失败：/)
+    assert.match(notHeld, /phone_not_held/)
+    assert.match(notHeld, /take phone/)
+    assert.equal(phone.requests.at(-1).body.actor, 'ai')
+    assert.equal(phone.requests.at(-1).body.action, 'qq.list_chats')
+
+    const pacing = await mock.tools.get('galaxy_phone_act').execute({ action: 'bili.watch_step', params: { simulate: 'pacing' } }, {})
+    assert.match(pacing, /pacing_budget/)
+    assert.match(pacing, /真实时间推进/)
+
+    const okText = await mock.tools.get('galaxy_phone_act').execute({
+      action: 'qq.open_chat',
+      params: { chat_key: 'group:42' },
+      thread_id: 'thr_phone_tool_test',
+    }, {})
+    assert.ok(okText.includes('模拟手机已打开测试群聊'), okText)
+    assert.ok(okText.includes('第一行：维护层屏幕文本') && okText.includes('有人 @我 的发言'), okText)
+    assert.ok(okText.includes('测试群聊（群）') && okText.includes('sheet_url=/media/test.jpg'), okText)
+    assert.equal(phone.requests.at(-1).body.thread_id, 'thr_phone_tool_test')
+
+    const statusText = await mock.tools.get('galaxy_phone_status').execute({}, {})
+    assert.ok(statusText.includes('/ai/screen') && statusText.includes('门控内屏幕行') && statusText.includes('OneBot'), statusText)
+  } finally {
+    dispose()
+    await phone.close()
+  }
 })

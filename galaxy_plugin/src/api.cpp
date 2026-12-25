@@ -554,6 +554,9 @@ int run_server(Config cfg) {
         bool ai_view = view == "ai" || view == "agent";
         send_json(res, 200, hub.phone_inbox(qp(req, "thread_id"), qp(req, "status"), qint(req, "limit", 50), ai_view));
     });
+    POST("/api/phone/state", [&hub](const httplib::Request& req, httplib::Response& res) {
+        send_json(res, 200, hub.set_phone_screen_state(parse_body(req)));
+    });
     POST("/api/world/act", [&hub](const httplib::Request& req, httplib::Response& res) {
         send_json(res, 200, hub.world_act(parse_body(req)));
     });

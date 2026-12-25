@@ -1276,6 +1276,68 @@ json PersonHub::mind_requests(int limit) {
     return mind_.requests(limit);
 }
 
+// ---------------- simulated phone screen sync ----------------
+json PersonHub::set_phone_screen_state(const json& body) {
+    std::lock_guard<std::recursive_mutex> lock(mu_);
+    auto row = db_.one("SELECT state_json FROM world_objects WHERE id='phone'");
+    if (!row) throw ApiError(404, "not_found", "phone object missing");
+    json st = jload(jstr(*row, "state_json", "{}"), json::object());
+    if (!st.is_object()) st = json::object();
+    std::string screen = to_lower_ascii(trim(jstr(body, "screen", st.value("screen", std::string("home")))));
+    if (screen != "home" && screen != "on" && screen != "chat" && screen != "app") screen = "app";
+    std::string app = utf8_truncate(trim(jstr(body, "app", "")), 32);
+    std::string title = utf8_truncate(trim(jstr(body, "screen_title", "")), 80);
+    json lines = json::array();
+    if (body.contains("screen_lines") && body["screen_lines"].is_array()) {
+        for (const auto& v : body["screen_lines"]) {
+            if (!v.is_string()) continue;
+            std::string t = utf8_truncate(trim(v.get<std::string>()), 80);
+            if (t.empty()) continue;
+            lines.push_back(t);
+            if (lines.size() >= 12) break;
+        }
+    }
+    json badges = json::object();
+    if (body.contains("app_badges") && body["app_badges"].is_object()) {
+        int n = 0;
+        for (auto it = body["app_badges"].begin(); it != body["app_badges"].end() && n < 20; ++it, ++n) {
+            badges[it.key()] = clampd(it.value().is_number() ? it.value().get<double>() : 0.0, 0.0, 9999.0);
+        }
+    }
+    json popups = json::array();
+    if (body.contains("popups") && body["popups"].is_array()) {
+        for (const auto& pv : body["popups"]) {
+            if (!pv.is_object()) continue;
+            json item = {{"id", utf8_truncate(jstr(pv, "id", ""), 40)},
+                         {"app", utf8_truncate(jstr(pv, "app", app), 24)},
+                         {"type", utf8_truncate(jstr(pv, "type", "message"), 24)},
+                         {"title", utf8_truncate(jstr(pv, "title", ""), 40)},
+                         {"body", utf8_truncate(jstr(pv, "body", ""), 120)},
+                         {"created_at", jstr(pv, "created_at", "")}};
+            popups.push_back(item);
+            if (popups.size() >= 5) break;
+        }
+    }
+    st["screen"] = screen;
+    st["app"] = app;
+    st["screen_title"] = title;
+    st["screen_lines"] = lines;
+    st["app_badges"] = badges;
+    st["popups"] = popups;
+    st["unread"] = static_cast<int>(db_.scalar_int("SELECT COUNT(*) AS n FROM phone_messages WHERE status='pending'"));
+    std::string now = now_iso();
+    db_.exec("UPDATE world_objects SET state_json=?, version=version+1, updated_at=? WHERE id='phone'",
+             json::array({jdump(st), now}));
+    // Notify observers (never leaks screen content to unheld AI views; timeline filters topic).
+    EventInput ei;
+    ei.topic = "phone_screen_changed";
+    ei.producer = "phone_runtime";
+    ei.payload = {{"app", app}, {"screen", screen}, {"screen_title", title}, {"lines_count", lines.size()}};
+    json ev = events_.append(ei);
+    auto ph = phone_summary_locked("", "", 8, false);
+    return json{{"ok", true}, {"phone", ph}, {"event_id", jstr(ev, "id", "")}};
+}
+
 // ---------------- model assignments + runtime reset ----------------
 json PersonHub::model_assignments() {
     std::lock_guard<std::recursive_mutex> lock(mu_);
@@ -1309,11 +1371,12 @@ json PersonHub::reset_runtime_data(const json& body) {
         "mm_l4_core", "mm_l4_versions", "mm_core_change_requests", "mm_core_reviews", "mm_core_approval_audit",
         "mm_agent_runs", "mm_agent_tasks", "mm_agent_board", "mm_agent_experience", "mm_agent_leases",
         "mm_mind_history", "mm_hourly_reviews", "mm_mind_requests",
-        "persona_proposals"};
+        "phone_messages", "persona_proposals"};
     try {
         db_.transaction([&]() {
             for (const char* t : tables) db_.exec(std::string("DELETE FROM ") + t);
             db_.exec("DELETE FROM env_kv WHERE key NOT IN ('clock','model_assignments')");
+            db_.exec("UPDATE world_objects SET location='desk', state_json='{\"unread\":0,\"screen\":\"home\",\"app\":\"\",\"screen_lines\":[]}' WHERE id='phone'");
             db_.exec("UPDATE mm_mind_state SET energy=70,focus=65,irritability=20,visual_clarity=85,intoxication=0,"
                      "vision_blur=0,reason='reset',hour_bucket='',version=1");
             if (include_persona) {

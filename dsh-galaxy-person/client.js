@@ -48,6 +48,7 @@ window.__ModuleLoader__.load({
 
     const TABS = [
       { id: 'overview', label: '总览', group: '概览', desc: '人格、运行模式、最近活动与快捷入口' },
+      { id: 'phoneapps', label: '手机 App', group: '概览', desc: '模拟手机、QQ/B站/浏览器屏幕与 OneBot、登录和更新管理' },
       { id: 'maint', label: '维护总览', group: '维护层', desc: 'L4 灵魂核心与审批、留言板、当日层/日切、精神与视野' },
       { id: 'models', label: '模型与 Agent', group: '维护层', desc: '从当前模型列表为主 AI 与维护层各 agent 指定模型，查看运行与经验' },
       { id: 'knowledge', label: '知识库', group: '记忆与线索', desc: '知识卡、线索关系与 cue+语义混合检索（知识卡不会进入 L4）' },
@@ -65,6 +66,7 @@ window.__ModuleLoader__.load({
 
     const GLYPHS = {
       overview: 'M2.5 8 8 3l5.5 5M4.2 7.2V13h7.6V7.2',
+      phoneapps: 'M5 1.8h6a1.2 1.2 0 0 1 1.2 1.2v10A1.2 1.2 0 0 1 11 14.2H5a1.2 1.2 0 0 1-1.2-1.2V3A1.2 1.2 0 0 1 5 1.8ZM7 12.4h2',
       selfcore: 'M8 2.4 13.6 8 8 13.6 2.4 8zM8 5.1v5.8M5.1 8h5.8',
       chat: 'M3 3.5h10v7H7.2L4.5 13v-2.5H3z',
       persona: 'M8 7.6a2.3 2.3 0 1 0 0-4.6 2.3 2.3 0 0 0 0 4.6ZM3.7 13c.4-2.2 2-3.5 4.3-3.5s3.9 1.3 4.3 3.5',
@@ -246,7 +248,47 @@ window.__ModuleLoader__.load({
 .galaxy-person .gp-meterbox .k{font-size:11px;color:var(--dsw-alias-label-tertiary)}
 .galaxy-person .gp-meterbox .v{font-size:18px;font-weight:650;font-variant-numeric:tabular-nums}
 @media (max-width:1100px){.galaxy-person .gp-shell{grid-template-columns:184px minmax(0,1fr)}.galaxy-person .gp-agentrow{grid-template-columns:minmax(0,1fr)}}
-@media (max-width:760px){.galaxy-person .gp-shell{grid-template-columns:minmax(0,1fr)}.galaxy-person .gp-nav{flex-direction:row;flex-wrap:nowrap;overflow-x:auto;border-right:0;border-bottom:1px solid var(--dsw-alias-border-l2);padding:6px 8px}.galaxy-person .gp-navgroup,.galaxy-person .gp-navsearch{display:none}.galaxy-person .gp-navbtn{width:auto;white-space:nowrap}.galaxy-person .gp-navfoot{display:none}.galaxy-person .gp-main{padding:10px 12px 24px}}
+@media (max-width:760px){.galaxy-person .gp-shell{grid-template-columns:minmax(0,1fr)}.galaxy-person .gp-nav{flex-direction:row;flex-wrap:nowrap;overflow-x:auto;border-right:0;border-bottom:1px solid var(--dsw-alias-border-l2);padding:6px 8px}.galaxy-person .gp-navgroup,.galaxy-person .gp-navsearch,.galaxy-person .gp-qqside{display:none}.galaxy-person .gp-navbtn{width:auto;white-space:nowrap}.galaxy-person .gp-navfoot{display:none}.galaxy-person .gp-main{padding:10px 12px 24px}}
+.galaxy-person .gp-qqside{margin:2px 0 8px;border:1px solid var(--dsw-alias-border-l2);border-radius:10px;background:var(--dsw-alias-bg-base);padding:8px;display:flex;flex-direction:column;gap:6px;flex:none}
+.galaxy-person .gp-qqside-head{display:flex;align-items:center;gap:5px;min-width:0;font-size:12px;font-weight:650}
+.galaxy-person .gp-qqside-head .gp-grow{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.galaxy-person .gp-qqside-head .gp-badge{flex:none;font-size:10px;padding:0 5px}
+.galaxy-person .gp-qqside-body{display:flex;flex-direction:column;gap:6px;max-height:430px;overflow-y:auto;overflow-x:hidden}
+.galaxy-person .gp-qrbox{width:150px;max-width:100%;aspect-ratio:1/1;margin:0 auto;border:1px solid var(--dsw-alias-border-l2);border-radius:10px;background:var(--dsw-alias-bg-layer-1);display:flex;flex-direction:column;align-items:center;justify-content:center;padding:7px;text-align:center;overflow:hidden;color:var(--dsw-alias-label-secondary);font-size:11px;gap:4px}
+.galaxy-person .gp-clamp2{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+.galaxy-person .gp-clamp1{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.galaxy-person .gp-mini-progress{height:5px;border-radius:999px;background:var(--dsw-alias-bg-layer-2);overflow:hidden}
+.galaxy-person .gp-mini-progress>span{display:block;height:100%;background:var(--dsw-alias-state-business-primary);transition:width .2s ease}
+.galaxy-person .gp-phone-layout{display:grid;grid-template-columns:380px minmax(0,1fr);gap:16px;align-items:start}
+.galaxy-person .gp-phone-col{display:flex;flex-direction:column;gap:12px;min-width:0}
+.galaxy-person .gp-phone-shell{width:380px;max-width:100%;margin:0 auto;border:9px solid var(--dsw-alias-border-l3);border-radius:38px;background:var(--dsw-alias-bg-layer-1);box-shadow:0 10px 28px rgba(0,0,0,0.16);overflow:hidden;position:relative}
+.galaxy-person .gp-phone-notch{width:92px;height:6px;border-radius:999px;background:var(--dsw-alias-border-l3);margin:9px auto 4px}
+.galaxy-person .gp-phone-status{display:flex;align-items:center;justify-content:space-between;padding:3px 15px 7px;font-size:11.5px;font-weight:600;color:var(--dsw-alias-label-primary)}
+.galaxy-person .gp-phone-screen{position:relative;height:590px;max-height:62vh;min-height:440px;overflow-y:auto;background:var(--dsw-alias-bg-base);border-top:1px solid var(--dsw-alias-border-l1);border-bottom:1px solid var(--dsw-alias-border-l1);display:flex;flex-direction:column}
+.galaxy-person .gp-phone-homebar{width:108px;height:4px;border-radius:999px;background:var(--dsw-alias-border-l3);margin:7px auto}
+.galaxy-person .gp-phone-bar{display:flex;align-items:center;gap:8px;padding:9px 11px;border-bottom:1px solid var(--dsw-alias-border-l2);background:var(--dsw-alias-bg-layer-1);position:sticky;top:0;z-index:2}
+.galaxy-person .gp-appgrid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:22px 16px;padding:32px 26px 18px}
+.galaxy-person .gp-appicon{position:relative;border:0;background:transparent;padding:4px;display:flex;flex-direction:column;align-items:center;gap:7px;min-height:0;white-space:normal}
+.galaxy-person .gp-appicon:hover:enabled{background:transparent;transform:translateY(-1px)}
+.galaxy-person .gp-appiconbox{width:62px;height:62px;border-radius:16px;background:var(--dsw-alias-state-business-primary);color:var(--dsw-alias-label-on-accent);display:flex;align-items:center;justify-content:center;font-size:21px;font-weight:700;box-shadow:0 4px 10px rgba(0,0,0,0.14);position:relative}
+.galaxy-person .gp-appbadges{position:absolute;top:-6px;right:-10px;display:flex;flex-direction:column;align-items:flex-end;gap:2px;z-index:2}
+.galaxy-person .gp-reddot{min-width:19px;height:19px;padding:0 5px;border-radius:999px;background:var(--dsw-alias-state-error-primary);color:var(--dsw-alias-label-on-accent);font-size:10px;line-height:19px;font-weight:700;text-align:center;box-shadow:0 0 0 2px var(--dsw-alias-bg-base)}
+.galaxy-person .gp-atpill{display:inline-flex;align-items:center;padding:0 5px;border-radius:999px;background:var(--dsw-alias-state-error-primary);color:var(--dsw-alias-label-on-accent);font-size:10px;line-height:16px;font-weight:700}
+.galaxy-person .gp-chatrow{display:flex;align-items:center;gap:9px;padding:10px 11px;border-bottom:1px solid var(--dsw-alias-border-l1);cursor:pointer;background:var(--dsw-alias-bg-base);text-align:left;border-radius:0;border-top:0;border-left:0;border-right:0;white-space:normal}
+.galaxy-person .gp-avatar{width:38px;height:38px;border-radius:50%;flex:none;background:var(--dsw-alias-bg-layer-3);color:var(--dsw-alias-state-business-primary);display:flex;align-items:center;justify-content:center;font-weight:650;overflow:hidden}
+.galaxy-person .gp-bubbles{padding:10px;display:flex;flex-direction:column;gap:9px;flex:1}
+.galaxy-person .gp-bubble-wrap{display:flex;flex-direction:column;gap:3px;max-width:84%}
+.galaxy-person .gp-bubble-wrap.self{align-self:flex-end;align-items:flex-end}
+.galaxy-person .gp-bubble{padding:7px 10px;border-radius:11px;background:var(--dsw-alias-bg-layer-2);white-space:pre-wrap;overflow-wrap:anywhere;font-size:12.5px}
+.galaxy-person .gp-bubble.self{background:var(--dsw-alias-state-business-primary);color:var(--dsw-alias-label-on-accent)}
+.galaxy-person .gp-player{position:relative;width:100%;aspect-ratio:16/9;background:var(--dsw-alias-bg-layer-3);overflow:hidden;display:flex;align-items:center;justify-content:center;color:var(--dsw-alias-label-secondary)}
+.galaxy-person .gp-player img{width:100%;height:100%;object-fit:cover;display:block}
+.galaxy-person .gp-subtitle{position:absolute;left:8px;right:8px;bottom:7px;padding:4px 8px;border-radius:6px;background:rgba(0,0,0,0.65);color:var(--dsw-alias-label-on-accent);font-size:11.5px;text-align:center;line-height:1.35}
+.galaxy-person .gp-player-tag{position:absolute;top:7px;padding:2px 7px;border-radius:6px;background:rgba(0,0,0,0.6);color:var(--dsw-alias-label-on-accent);font-size:10.5px}
+.galaxy-person .gp-search-item{width:100%;text-align:left;border-radius:0;border-left:0;border-right:0;border-top:0;background:transparent;white-space:normal;padding:10px 11px}
+.galaxy-person .gp-rank{width:21px;height:21px;border-radius:50%;background:var(--dsw-alias-bg-layer-2);display:inline-flex;align-items:center;justify-content:center;font-size:11px;flex:none;color:var(--dsw-alias-state-business-primary);font-weight:650}
+.galaxy-person .gp-popup{position:absolute;z-index:6;left:12px;right:12px;top:12px;border:1px solid var(--dsw-alias-border-l2);border-radius:12px;background:var(--dsw-alias-bg-layer-1);box-shadow:0 10px 26px rgba(0,0,0,0.22);padding:12px;display:flex;flex-direction:column;gap:8px}
+@media (max-width:1100px){.galaxy-person .gp-phone-layout{grid-template-columns:minmax(0,1fr)}}
 `
 
     // -----------------------------------------------------------------------
@@ -522,6 +564,7 @@ window.__ModuleLoader__.load({
         const data = await requestOnce(route, options, mode, apiKey)
         return { data, mode }
       } catch (error) {
+        if (String(route || '').replace(/^\/+/, '').startsWith('_phone/')) throw error
         if (!shouldFallback(error)) throw error
         try {
           const data = await requestOnce(route, options, other, apiKey)
@@ -3353,6 +3396,712 @@ window.__ModuleLoader__.load({
     }
 
     // -----------------------------------------------------------------------
+    // Phone Runtime sidecar: QQ sidebar card + simulated phone & app managers
+    // -----------------------------------------------------------------------
+
+    function phoneMediaUrl(value) {
+      const url = String(value || '').trim()
+      if (!url) return ''
+      if (/^(https?:|data:|blob:)/i.test(url)) return url
+      return `${PROXY_ROOT}/_phone${url.startsWith('/') ? url : `/${url}`}`
+    }
+
+    function fmtMediaSeconds(value) {
+      const total = Math.max(0, Math.floor(Number(value) || 0))
+      return `${pad2(Math.floor(total / 60))}:${pad2(total % 60)}`
+    }
+
+    function neroProgressActive(updateState) {
+      const state = String(updateState?.state || '').toLowerCase()
+      return ['running', 'installing', 'updating', 'downloading', 'pending', 'working'].includes(state)
+        || (Number(updateState?.progress) > 0 && Number(updateState?.progress) < 100 && state !== 'error' && state !== 'failed')
+    }
+
+    function QQSidebarCard({ api, onOpenPhoneApps }) {
+      const [expanded, setExpanded] = useState(true)
+      const [status, setStatus] = useState(null)
+      const [qr, setQr] = useState(null)
+      const [offline, setOffline] = useState(false)
+      const [busy, setBusy] = useState('')
+      const [tip, setTip] = useState('')
+      const updateTimerRef = useRef(null)
+      const mountedRef = useRef(true)
+
+      const loadStatus = useCallback(async () => {
+        try {
+          const data = await api('_phone/qq/status', { timeoutMs: 12000 })
+          if (!mountedRef.current) return null
+          setStatus(data)
+          setOffline(Boolean(data?.ok === false && data?.code === 'PHONE_RUNTIME_UNREACHABLE'))
+          return data
+        } catch {
+          if (mountedRef.current) setOffline(true)
+          return null
+        }
+      }, [api])
+
+      const refreshQr = useCallback(async () => {
+        try {
+          const data = await api('_phone/qq/qr', { timeoutMs: 20000 })
+          if (!mountedRef.current) return
+          setQr(data)
+          setOffline(false)
+        } catch (error) {
+          if (!mountedRef.current) return
+          setOffline(true)
+          setTip(error?.message || '二维码读取失败')
+        }
+      }, [api])
+
+      useEffect(() => {
+        mountedRef.current = true
+        void refreshQr()
+        void loadStatus()
+        const timer = setInterval(() => { void loadStatus() }, 6000)
+        return () => {
+          mountedRef.current = false
+          clearInterval(timer)
+          if (updateTimerRef.current) clearTimeout(updateTimerRef.current)
+        }
+      }, [refreshQr, loadStatus])
+
+      const runAction = async (key, fn) => {
+        setBusy(key)
+        setTip('')
+        try {
+          await fn()
+        } catch (error) {
+          if (mountedRef.current) setTip(error?.message || '操作失败')
+        } finally {
+          if (mountedRef.current) setBusy('')
+        }
+      }
+
+      const openOfficialQq = () => runAction('open-qq', async () => {
+        await api('_phone/qq/open-qq', { method: 'POST', body: {}, timeoutMs: 60000 })
+        setTip('已请求打开官方 QQ，等待窗口出现后刷新二维码…')
+        await new Promise((resolve) => setTimeout(resolve, 2000))
+        await refreshQr()
+        await loadStatus()
+      })
+
+      const startHeadlessBridge = () => runAction('bridge-start', async () => {
+        const adminPid = status?.admin_pid_suggestion
+        const data = await api('_phone/qq/neronet/start', {
+          method: 'POST',
+          body: { ...(adminPid ? { admin_pid: adminPid } : {}), confirm_inject: false },
+          timeoutMs: 60000,
+        })
+        setTip(data?.ok === false ? (data?.error || data?.observation || '桥启动失败') : '无头桥已启动（待机模式，未注入个人 QQ）')
+        await loadStatus()
+      })
+
+      const stopBridge = () => runAction('bridge-stop', async () => {
+        await api('_phone/qq/neronet/stop', { method: 'POST', body: {}, timeoutMs: 30000 })
+        setTip('已发送停止桥指令')
+        await loadStatus()
+      })
+
+      const updateNeroNet = () => runAction('neronet-update', async () => {
+        const first = await api('_phone/qq/neronet/update', { method: 'POST', body: {}, timeoutMs: 120000 })
+        setTip(first?.message || first?.observation || '正在下载/更新 NeroNet…')
+        let rounds = 0
+        const poll = async () => {
+          const current = await loadStatus()
+          rounds += 1
+          const updateState = current?.update_state || {}
+          if (mountedRef.current && neroProgressActive(updateState) && rounds < 90) {
+            setTip(updateState.message || `下载/更新进度 ${updateState.progress || 0}%`)
+            updateTimerRef.current = setTimeout(() => { void poll() }, 2000)
+          } else if (mountedRef.current) {
+            setTip(updateState.message || 'NeroNet 更新流程已结束')
+          }
+        }
+        await poll()
+      })
+
+      const badge = offline
+        ? { text: '离线', cls: 'err' }
+        : !status
+          ? { text: '…', cls: '' }
+          : status.installed === false
+            ? { text: '未装', cls: 'warn' }
+            : status.readiness?.ready
+              ? { text: '就绪', cls: 'ok' }
+              : status.bridge_running
+                ? { text: '桥开', cls: 'info' }
+                : { text: '待机', cls: '' }
+      const qrMode = String(qr?.mode || '')
+      const qrPlaceholder = qrMode === 'likely_logged_in'
+        ? 'QQ 已在登录状态'
+        : (qrMode === 'no_login_window' || qrMode === 'qq_not_running')
+          ? '未检测到登录窗口，点下方「打开 QQ 登录窗」'
+          : '点击「刷新二维码」获取'
+      const updateState = status?.update_state || {}
+      const progress = Math.max(0, Math.min(100, Number(updateState.progress) || 0))
+
+      return h('div', { className: 'gp-qqside' },
+        h('div', { className: 'gp-qqside-head' },
+          h('span', { className: 'gp-grow' }, 'QQ 登录管理'),
+          h('span', { className: `gp-badge ${badge.cls}` }, badge.text),
+          h('button', { type: 'button', className: 'sm ghost', title: expanded ? '收起' : '展开', onClick: () => setExpanded((v) => !v) }, expanded ? '▾' : '▸')),
+        expanded ? h('div', { className: 'gp-qqside-body' },
+          offline ? h('div', { className: 'gp-faint gp-warn' }, 'Phone Runtime 运行时离线（稍后自动重试）') : null,
+          h('div', { className: 'gp-qrbox' },
+            qr?.image_data_url
+              ? h('img', { src: qr.image_data_url, alt: 'QQ 登录二维码', style: { width: '100%', height: 'auto', maxHeight: '134px', objectFit: 'contain' } })
+              : h('div', null,
+                h('div', { className: 'gp-preline' }, qrPlaceholder),
+                qrMode ? h('div', { className: 'gp-faint', style: { marginTop: '4px' } }, `mode: ${qrMode}`) : null)),
+          qr?.note ? h('div', { className: 'gp-faint gp-clamp2', title: qr.note }, qr.note) : null,
+          h('button', { type: 'button', className: 'sm', disabled: Boolean(busy), onClick: () => { void refreshQr() } }, '刷新二维码'),
+          h('button', { type: 'button', className: 'sm', disabled: Boolean(busy), onClick: openOfficialQq }, '打开 QQ 登录窗'),
+          h('button', { type: 'button', className: 'sm', disabled: Boolean(busy), onClick: startHeadlessBridge }, '启动无头桥'),
+          h('button', { type: 'button', className: 'sm', disabled: Boolean(busy), onClick: stopBridge }, '停止桥'),
+          h('button', { type: 'button', className: 'sm', disabled: Boolean(busy), onClick: updateNeroNet }, busy === 'neronet-update' ? '更新进行中…' : '一键下载/更新 NeroNet'),
+          neroProgressActive(updateState) || busy === 'neronet-update'
+            ? h('div', { className: 'gp-col', style: { gap: '3px' } },
+              h('div', { className: 'gp-mini-progress' }, h('span', { style: { width: `${progress}%` } })),
+              h('span', { className: 'gp-faint gp-clamp2' }, updateState.message || `${progress}%`)) : null,
+          tip ? h('div', { className: 'gp-faint gp-clamp2', title: tip }, tip) : null,
+          h('div', { className: 'gp-faint' }, '原生桥后台无头；官方 QQ 扫码需窗口（详情见手机 App 页）'),
+          h('button', { type: 'button', className: 'link', onClick: onOpenPhoneApps }, '进入模拟手机与 QQ 设置 →')) : null)
+    }
+
+    function PhoneAppsTab({ api, refreshTick }) {
+      const [snapshot, setSnapshot] = useState(null)
+      const [qqStatus, setQqStatus] = useState(null)
+      const [biliStatus, setBiliStatus] = useState(null)
+      const [trace, setTrace] = useState(null)
+      const [busy, setBusy] = useState('')
+      const [tip, setTip] = useState('')
+      const [pacingTip, setPacingTip] = useState(null)
+      const [hiddenPopupKey, setHiddenPopupKey] = useState('')
+      const [chatDraft, setChatDraft] = useState('')
+      const [searchDraft, setSearchDraft] = useState('')
+      const [botPid, setBotPid] = useState('')
+      const [adminPid, setAdminPid] = useState('')
+      const [confirmInject, setConfirmInject] = useState(false)
+      const [biliQr, setBiliQr] = useState(null)
+      const [biliQrStatus, setBiliQrStatus] = useState(null)
+      const [biliLoginDone, setBiliLoginDone] = useState(false)
+      const biliUpdateTimer = useRef(null)
+      const aliveRef = useRef(true)
+      const snapshotRef = useRef(null)
+
+      const loadSnapshot = useCallback(async () => {
+        try {
+          const data = await api('_phone/apps', { timeoutMs: 15000 })
+          if (aliveRef.current) {
+            snapshotRef.current = data
+            setSnapshot(data)
+          }
+          return data
+        } catch (error) {
+          if (aliveRef.current && !snapshotRef.current) setTip(`模拟手机运行时未连接：${error?.message || error}`)
+          return null
+        }
+      }, [api])
+
+      const loadManagers = useCallback(async () => {
+        const [q, b, t] = await Promise.allSettled([
+          api('_phone/qq/status', { timeoutMs: 15000 }),
+          api('_phone/bili/status', { timeoutMs: 15000 }),
+          api('_phone/trace', { timeoutMs: 15000 }),
+        ])
+        if (!aliveRef.current) return
+        if (q.status === 'fulfilled') setQqStatus(q.value)
+        if (b.status === 'fulfilled') setBiliStatus(b.value)
+        if (t.status === 'fulfilled') setTrace(t.value)
+      }, [api])
+
+      useEffect(() => {
+        aliveRef.current = true
+        void loadSnapshot()
+        void loadManagers()
+        const screenTimer = setInterval(() => { void loadSnapshot() }, 4500)
+        const managerTimer = setInterval(() => { void loadManagers() }, 9000)
+        return () => {
+          aliveRef.current = false
+          clearInterval(screenTimer)
+          clearInterval(managerTimer)
+          if (biliUpdateTimer.current) clearTimeout(biliUpdateTimer.current)
+        }
+      }, [loadSnapshot, loadManagers, refreshTick])
+
+      useEffect(() => {
+        if (!adminPid && qqStatus?.admin_pid_suggestion) setAdminPid(String(qqStatus.admin_pid_suggestion))
+      }, [qqStatus?.admin_pid_suggestion, adminPid])
+
+      const vm = isObj(snapshot?.view_model) ? snapshot.view_model : { view: 'home' }
+      const activeApp = snapshot?.active || ''
+      const statusBar = isObj(snapshot?.status_bar) ? snapshot.status_bar : {}
+      const viewKind = String(vm.view || (activeApp ? '' : 'home'))
+
+      useEffect(() => {
+        setSearchDraft(String(vm.query || ''))
+      }, [vm.query])
+
+      const topPopup = asArray(snapshot?.popups)[0] || null
+      const popupKey = topPopup ? String(topPopup.id || `${topPopup.title || ''}:${topPopup.created_at || ''}`) : ''
+      useEffect(() => {
+        if (!topPopup || topPopup.type === 'announcement' || topPopup.type === 'at_me') return undefined
+        const timer = setTimeout(() => setHiddenPopupKey(popupKey), 3500)
+        return () => clearTimeout(timer)
+      }, [popupKey, topPopup?.type])
+
+      const doAct = async (action, params = {}, actor = 'human') => {
+        setBusy(action)
+        setPacingTip(null)
+        try {
+          const data = await api('_phone/act', {
+            method: 'POST',
+            body: { action, params, actor },
+            timeoutMs: 120000,
+          })
+          if (data && (data.ok === false || data.code === 'pacing_budget' || data.code === 'phone_not_held')) {
+            const code = String(data.code || '')
+            setPacingTip({ code, text: data.error || data.observation || (code === 'pacing_budget' ? '当前观看/操作预算不足，请稍后再推进' : '动作未执行') })
+          } else {
+            setTip(`${action} 已完成`)
+          }
+          await loadSnapshot()
+          if (action.startsWith('bili.') || action.startsWith('qq.')) void loadManagers()
+          return data
+        } catch (error) {
+          const code = String(error?.code || error?.data?.code || '')
+          const message = String(error?.data?.error || error?.message || '手机运行时未连接')
+          if (code === 'pacing_budget' || code === 'phone_not_held') setPacingTip({ code, text: message })
+          else setTip(message)
+          return { ok: false, code, error: message }
+        } finally {
+          setBusy('')
+        }
+      }
+
+      const dismissPopup = (popup) => {
+        setHiddenPopupKey(popupKey)
+        if (popup?.id) void doAct('popup_dismiss', { id: popup.id })
+      }
+
+      const sendChat = async () => {
+        const content = chatDraft.trim()
+        if (!content || !vm.chat_key) return
+        const result = await doAct('qq.send_message', {
+          chat_key: vm.chat_key,
+          kind: vm.kind === 'private' ? 'private' : 'group',
+          content,
+        })
+        if (result?.ok !== false && aliveRef.current) setChatDraft('')
+      }
+
+      const renderBadges = (appId) => {
+        const badge = snapshot?.badges?.[appId] || {}
+        const unread = Number(badge.unread) || 0
+        if (!unread && !badge.at_me) return null
+        return h('span', { className: 'gp-appbadges' },
+          unread > 0 ? h('span', { className: 'gp-reddot' }, unread > 99 ? '99+' : String(unread)) : null,
+          Number(badge.at_me) > 0 ? h('span', { className: 'gp-atpill' }, '@') : null)
+      }
+
+      const renderHome = () => h('div', { style: { flex: 1, display: 'flex', flexDirection: 'column' } },
+        h('div', { style: { textAlign: 'center', padding: '24px 12px 8px', fontSize: '44px', fontWeight: 300, letterSpacing: '0.02em' } }, statusBar.time || fmtClock(Date.now()).slice(0, 5)),
+        h('div', { className: 'gp-muted', style: { textAlign: 'center' } }, '点击应用图标打开模拟 App'),
+        h('div', { className: 'gp-appgrid' },
+          [
+            { id: 'qq', label: 'QQ', text: 'QQ' },
+            { id: 'bilibili', label: 'B站', text: 'B站' },
+            { id: 'browser', label: '浏览器', text: '搜索' },
+          ].map((item) => h('button', { key: item.id, type: 'button', className: 'gp-appicon', onClick: () => { void doAct('open_app', { app: item.id }) } },
+            h('div', { className: 'gp-appiconbox' }, item.text, renderBadges(item.id)),
+            h('span', null, item.label)))),
+        h('div', { className: 'gp-faint', style: { marginTop: 'auto', textAlign: 'center', padding: '14px 12px' } }, '屏幕每次最多显示 10–12 行 · 视频按时长推进 · 浏览器逐屏浏览'))
+
+      const renderQq = () => {
+        const isChat = viewKind === 'chat'
+        const chats = asArray(vm.chats)
+        const unreadTotal = chats.reduce((sum, item) => sum + (Number(item.unread) || 0), 0)
+        const backAction = isChat ? () => doAct('qq.close_chat') : () => doAct('back')
+        return h('div', { style: { display: 'flex', flexDirection: 'column', flex: 1, minHeight: 0 } },
+          h('div', { className: 'gp-phone-bar' },
+            h('button', { type: 'button', className: 'sm ghost', onClick: backAction }, '‹ 返回'),
+            h('strong', { className: 'gp-grow gp-clamp1' }, isChat ? (vm.name || '会话') : 'QQ 消息'),
+            unreadTotal > 0 ? h('span', { className: 'gp-badge err' }, `${unreadTotal} 未读`) : null),
+          isChat ? h('div', { style: { display: 'flex', flexDirection: 'column', flex: 1, minHeight: 0 } },
+            h('div', { className: 'gp-bubbles', style: { overflowY: 'auto', maxHeight: '360px' } },
+              asArray(vm.messages).map((msg, index) => h('div', { key: `${index}-${msg.ts_str || ''}`, className: `gp-bubble-wrap${msg.self ? ' self' : ''}` },
+                h('span', { className: 'gp-faint' }, `${msg.self ? '我' : (msg.sender || '对方')}${msg.ts_str ? ` · ${msg.ts_str}` : ''}`),
+                h('div', { className: `gp-bubble${msg.self ? ' self' : ''}` }, msg.text || ''))),
+              !asArray(vm.messages).length ? h('div', { className: 'gp-empty' }, '当前窗口暂无最近消息') : null),
+            h('div', { style: { marginTop: 'auto', padding: '8px 10px', borderTop: '1px solid var(--dsw-alias-border-l2)', background: 'var(--dsw-alias-bg-layer-1)' } },
+              h('div', { style: { display: 'flex', gap: '6px' } },
+                h('input', { value: chatDraft, placeholder: '输入消息…', style: { flex: 1 }, onChange: (e) => setChatDraft(e.target.value), onKeyDown: (e) => { if (e.key === 'Enter') void sendChat() } }),
+                h('button', { type: 'button', className: 'primary sm', disabled: Boolean(busy) || !chatDraft.trim(), onClick: sendChat }, '发送')),
+              h('div', { className: 'gp-row between', style: { marginTop: '5px' } },
+                h('span', { className: 'gp-faint' }, '经 Hub Outbox → OneBot 投递（手机未接入时留在 pending）'),
+                h('button', { type: 'button', className: 'sm ghost', onClick: () => { void doAct('qq.open_chat', { chat_key: vm.chat_key }) } }, '标记已读'))))
+            : h('div', { style: { flex: 1 } },
+              chats.map((chat, index) => h('button', {
+                key: chat.chat_key || index,
+                type: 'button',
+                className: 'gp-chatrow',
+                onClick: () => { void doAct('qq.open_chat', { chat_key: chat.chat_key }) },
+              },
+              h('span', { className: 'gp-avatar' }, chat.avatar_text || String(chat.name || '聊').slice(0, 1)),
+              h('div', { className: 'gp-col gp-grow', style: { gap: '3px' } },
+                h('div', { className: 'gp-row between', style: { gap: '4px' } },
+                  h('strong', { className: 'gp-clamp1' }, chat.name || '未命名会话'),
+                  h('span', { className: 'gp-faint gp-nowrap' }, chat.time_str || '')),
+                h('div', { className: 'gp-row between', style: { gap: '4px' } },
+                  h('span', { className: 'gp-muted gp-clamp1' }, chat.last_preview || '（暂无消息预览）'),
+                  h('span', { className: 'gp-row', style: { gap: '4px', flexWrap: 'nowrap' } },
+                    chat.at_me ? h('span', { className: 'gp-atpill' }, '[有人@我]') : null,
+                    chat.has_announcement ? h('span', { className: 'gp-badge' }, '📢') : null,
+                    Number(chat.unread) > 0 ? h('span', { className: 'gp-reddot' }, Number(chat.unread) > 99 ? '99+' : String(chat.unread)) : null))))),
+              !chats.length ? h('div', { className: 'gp-empty', style: { margin: '12px' } }, '暂无会话（可先点击「QQ」刷新或检查 OneBot 连接）') : null,
+              h('div', { style: { padding: '10px' } }, h('button', { type: 'button', className: 'sm', onClick: () => { void doAct('qq.list_chats') } }, '刷新会话列表'))))
+      }
+
+      const renderBili = () => {
+        const video = isObj(vm.video) ? vm.video : null
+        const pos = Number(vm.position_sec) || 0
+        const dur = Number(vm.duration_sec || video?.duration_sec) || 0
+        const pct = dur > 0 ? Math.max(0, Math.min(100, (pos / dur) * 100)) : 0
+        const imageUrl = vm.sheet_url || vm.cover_url
+        const stateText = vm.finished ? '已看完' : vm.paused ? '暂停' : '播放中'
+        return h('div', { style: { display: 'flex', flexDirection: 'column', flex: 1 } },
+          h('div', { className: 'gp-phone-bar' },
+            h('button', { type: 'button', className: 'sm ghost', onClick: () => { void doAct('back') } }, '‹ 返回'),
+            h('strong', { className: 'gp-grow' }, 'B站播放器'),
+            h('button', { type: 'button', className: 'sm ghost', onClick: () => { void doAct('bili.feed_refresh') } }, '刷新推荐')),
+          h('div', { className: 'gp-player' },
+            imageUrl ? h('img', { src: phoneMediaUrl(imageUrl), alt: video?.title || '视频画面' }) : h('span', null, video ? '画面抽帧生成中…' : '尚未打开视频'),
+            h('span', { className: 'gp-player-tag', style: { left: '7px' } }, 'B站'),
+            h('span', { className: 'gp-player-tag', style: { right: '7px' } }, `${vm.speed || 1}x`),
+            h('div', { className: 'gp-subtitle' }, vm.current_subtitle || '字幕将在推进播放后由维护层提取')),
+          h('div', { className: 'gp-col', style: { padding: '10px 12px' } },
+            h('strong', { className: 'gp-clamp2', title: video?.title || '' }, video?.title || '暂无正在播放的视频'),
+            h('div', { className: 'gp-muted' }, video?.up_name ? `UP 主：${video.up_name}` : (vm.note || '点下方「刷下一个」或从推荐流打开视频')),
+            h('div', { className: 'gp-mini-progress' }, h('span', { style: { width: `${pct}%` } })),
+            h('div', { className: 'gp-row between' },
+              h('span', { className: 'gp-faint' }, `${fmtMediaSeconds(pos)} / ${fmtMediaSeconds(dur)}`),
+              h('span', { className: `gp-faint ${vm.finished ? 'gp-ok' : ''}` }, stateText)),
+            h('div', { className: 'gp-chips' },
+              h('button', { type: 'button', className: 'sm', disabled: Boolean(busy), onClick: () => { void doAct('bili.feed_next') } }, '刷下一个'),
+              h('button', { type: 'button', className: 'sm primary', disabled: Boolean(busy), onClick: () => { void doAct('bili.watch_step', { seconds: 10 }) } }, busy === 'bili.watch_step' ? '抽帧/字幕中…' : '观看 10 秒'),
+              h('button', { type: 'button', className: 'sm', disabled: Boolean(busy), onClick: () => { void doAct(vm.paused ? 'bili.resume' : 'bili.pause') } }, vm.paused ? '继续' : '暂停'),
+              h('button', { type: 'button', className: 'sm', disabled: Boolean(busy) || Number(vm.speed) === 2, onClick: () => { void doAct('bili.set_speed', { speed: 2 }) } }, '设为 2x'))))
+      }
+
+      const renderBrowser = () => {
+        const results = asArray(vm.results)
+        const pageInfo = isObj(vm.page) ? vm.page : {}
+        const runSearch = (query) => {
+          const clean = String(query || '').trim()
+          if (clean) void doAct('browser.search', { query: clean })
+        }
+        let body = null
+        if (viewKind === 'results') {
+          body = h('div', { style: { display: 'flex', flexDirection: 'column', flex: 1 } },
+            h('div', { className: 'gp-row between', style: { padding: '9px 11px', borderBottom: '1px solid var(--dsw-alias-border-l1)' } },
+              h('strong', { className: 'gp-clamp1' }, `搜索「${vm.query || ''}」· 第 ${vm.page_batch ?? 1} 批`),
+              h('span', { className: 'gp-faint' }, `${results.length} 条标题`)),
+            h('div', { style: { flex: 1 } },
+              results.map((item, i) => h('button', {
+                key: `${item.rank || i + 1}-${item.title || ''}`,
+                type: 'button',
+                className: 'gp-search-item',
+                onClick: () => { void doAct('browser.open_result', { index: i + 1 }) },
+              },
+              h('div', { className: 'gp-row', style: { flexWrap: 'nowrap', alignItems: 'flex-start' } },
+                h('span', { className: 'gp-rank' }, String(i + 1)),
+                h('div', { className: 'gp-col gp-grow', style: { gap: '3px' } },
+                  h('strong', null, item.title || '未命名结果'),
+                  h('span', { className: 'gp-faint gp-clamp1' }, item.domain || ''))))),
+              !results.length ? h('div', { className: 'gp-empty', style: { margin: '10px' } }, '暂无搜索结果') : null),
+            h('div', { style: { padding: '9px 11px', borderTop: '1px solid var(--dsw-alias-border-l2)', background: 'var(--dsw-alias-bg-layer-1)' } },
+              h('button', { type: 'button', className: 'sm', style: { width: '100%' }, disabled: Boolean(busy) || vm.has_more_results === false, onClick: () => { void doAct('browser.scroll_results') } }, '往下滑（更多结果）')))
+        } else if (viewKind === 'article') {
+          const screenIndex = Number(pageInfo.screen_index ?? vm.screen_index) || 0
+          const screenCount = Number(pageInfo.screen_count ?? vm.screen_count) || 1
+          const hasMore = pageInfo.has_more ?? vm.has_more
+          body = h('div', { style: { display: 'flex', flexDirection: 'column', flex: 1, minHeight: 0 } },
+            h('div', { className: 'gp-col', style: { padding: '10px 11px', borderBottom: '1px solid var(--dsw-alias-border-l1)', gap: '3px' } },
+              h('strong', { className: 'gp-clamp2' }, pageInfo.title || vm.title || '网页正文'),
+              h('div', { className: 'gp-faint gp-clamp1', title: pageInfo.url || vm.url || '' }, pageInfo.url || vm.url || '')),
+            h('div', { className: 'gp-col', style: { padding: '10px 12px', flex: 1, gap: '7px' } },
+              asArray(vm.lines).map((line, i) => h('div', { key: i, className: 'gp-preline', style: { fontSize: '12.5px' } }, line || ' ')),
+              !asArray(vm.lines).length ? h('div', { className: 'gp-faint' }, '当前屏暂无可显示文本') : null),
+            h('div', { className: 'gp-col', style: { padding: '9px 10px', borderTop: '1px solid var(--dsw-alias-border-l2)', background: 'var(--dsw-alias-bg-layer-1)', gap: '6px' } },
+              h('div', { className: 'gp-row between' },
+                h('span', { className: 'gp-faint' }, `第 ${screenIndex + 1} / ${screenCount} 屏`),
+                h('button', { type: 'button', className: 'sm primary', disabled: Boolean(busy) || hasMore === false, onClick: () => { void doAct('browser.scroll_page') } }, '往下滑一屏')),
+              h('button', { type: 'button', className: 'sm ghost', onClick: () => { void doAct('browser.back_to_results') } }, '返回搜索结果')))
+        } else {
+          body = h('div', { className: 'gp-col', style: { padding: '22px 14px' } },
+            h('h3', null, '模拟浏览器'),
+            h('p', { className: 'gp-muted' }, '搜索先返回 10 条标题，点进结果后每屏只显示当前一屏内容；往下滑再读下一屏。'),
+            h('div', { className: 'gp-chips' },
+              ['量子计算', 'GitHub 热门项目', '厨房收纳技巧'].map((word) => h('button', { key: word, type: 'button', className: 'sm ghost', onClick: () => { setSearchDraft(word); runSearch(word) } }, word))))
+        }
+        return h('div', { style: { display: 'flex', flexDirection: 'column', flex: 1 } },
+          h('form', {
+            className: 'gp-phone-bar',
+            onSubmit: (e) => { e.preventDefault(); runSearch(searchDraft) },
+          },
+          h('input', { value: searchDraft, placeholder: '输入关键词让 AI/你搜索', style: { flex: 1, fontSize: '12px' }, onChange: (e) => setSearchDraft(e.target.value) }),
+          h('button', { type: 'submit', className: 'sm primary', disabled: Boolean(busy) || !searchDraft.trim() }, '搜索')),
+          body)
+      }
+
+      const renderScreenBody = () => {
+        if (activeApp === 'qq') return renderQq()
+        if (activeApp === 'bilibili') return renderBili()
+        if (activeApp === 'browser') return renderBrowser()
+        return renderHome()
+      }
+
+      const badgeSummary = Object.entries(isObj(snapshot?.badges) ? snapshot.badges : {}).map(([key, item]) => `${key}: ${item?.unread || 0} 未读${item?.at_me ? ` / @我 ${item.at_me}` : ''}`).join('；') || '暂无角标数据'
+      const limits = snapshot?.limits
+      const limitsText = isObj(limits)
+        ? Object.entries(limits).map(([key, value]) => `${key}=${typeof value === 'object' ? JSON.stringify(value) : value}`).join('；')
+        : (Array.isArray(limits) ? limits.join('；') : (limits ? String(limits) : '每次最多 10–12 行；正文每次只给当前一屏；视频按真实时长预算推进，不可秒看完'))
+      const traceItems = Array.isArray(trace) ? trace : (Array.isArray(trace?.items) ? trace.items : (Array.isArray(trace?.runs) ? trace.runs : []))
+      const nativeFacts = qqStatus?.native_facts
+      const nativeText = Array.isArray(nativeFacts)
+        ? nativeFacts.join('；')
+        : (nativeFacts && typeof nativeFacts === 'object' ? JSON.stringify(nativeFacts) : (nativeFacts || 'Node 桥本身无头后台运行；Windows 官方 QQ 需图形窗口扫码（原生 login-qr 仅限 Linux/X11）；使用 -AdminPid 排除你的个人 QQ，避免注入主号（建议专用机器人小号）。'))
+      const qqProcs = asArray(qqStatus?.qq_processes)
+      const readiness = qqStatus?.readiness || {}
+      const onebot = qqStatus?.onebot_http || {}
+      const yt = biliStatus?.tools?.yt_dlp || {}
+      const biliLogin = biliStatus?.login || {}
+      const biliUpdate = biliStatus?.update_state || {}
+      const biliProgress = Math.max(0, Math.min(100, Number(biliUpdate.progress) || 0))
+
+      const pidNumberOrText = (value) => {
+        const text = String(value || '').trim()
+        if (!text) return undefined
+        const n = Number(text)
+        return Number.isInteger(n) && n > 0 ? n : text
+      }
+
+      const startConfiguredBridge = () => {
+        const chosenBot = pidNumberOrText(botPid)
+        const chosenAdmin = pidNumberOrText(adminPid) || qqStatus?.admin_pid_suggestion
+        const payload = chosenBot && confirmInject
+          ? { bot_pid: chosenBot, ...(chosenAdmin ? { admin_pid: chosenAdmin } : {}), confirm_inject: true }
+          : { ...(chosenAdmin ? { admin_pid: chosenAdmin } : {}), confirm_inject: false }
+        void (async () => {
+          setBusy('qq-neronet-start')
+          try {
+            const result = await api('_phone/qq/neronet/start', { method: 'POST', body: payload, timeoutMs: 120000 })
+            setTip(result?.ok === false
+              ? (result?.error || '桥启动失败')
+              : (payload.confirm_inject ? `已按确认配置向 BotPid=${payload.bot_pid} 启动/重启桥` : '已启动后台待机桥（未注入个人 QQ）'))
+            await loadManagers()
+          } catch (error) {
+            setTip(error?.message || '桥启动失败')
+          } finally {
+            setBusy('')
+          }
+        })()
+      }
+
+      const simpleQqPost = (path, label) => {
+        void (async () => {
+          setBusy(path)
+          try {
+            const data = await api(`_phone/${path}`, { method: 'POST', body: {}, timeoutMs: 120000 })
+            setTip(data?.ok === false ? (data?.error || `${label}失败`) : (data?.message || data?.observation || `${label}已提交`))
+            await loadManagers()
+          } catch (error) {
+            setTip(error?.message || `${label}失败`)
+          } finally {
+            setBusy('')
+          }
+        })()
+      }
+
+      const getBiliQr = async () => {
+        setBusy('bili-qr')
+        try {
+          const data = await api('_phone/bili/qr', { timeoutMs: 30000 })
+          setBiliQr(data)
+          setBiliQrStatus(null)
+          setBiliLoginDone(false)
+        } catch (error) {
+          setTip(error?.message || 'B站二维码获取失败')
+        } finally {
+          setBusy('')
+        }
+      }
+
+      useEffect(() => {
+        if (!biliQr?.qrcode_key || biliLoginDone) return undefined
+        let stopped = false
+        const check = async () => {
+          try {
+            const data = await api('_phone/bili/qr/status', { timeoutMs: 15000 })
+            if (stopped) return
+            setBiliQrStatus(data)
+            if (data?.logged_in) {
+              setBiliLoginDone(true)
+              setTip(`B站扫码登录成功${data.mid_masked ? `（${data.mid_masked}）` : ''}`)
+              void loadManagers()
+            }
+          } catch { /* keep polling quietly */ }
+        }
+        const timer = setInterval(() => { void check() }, 2000)
+        return () => { stopped = true; clearInterval(timer) }
+      }, [api, biliQr?.qrcode_key, biliLoginDone, loadManagers])
+
+      const updateBiliTools = async () => {
+        setBusy('bili-update')
+        try {
+          await api('_phone/bili/update', { method: 'POST', body: {}, timeoutMs: 120000 })
+          let rounds = 0
+          const poll = async () => {
+            try {
+              const status = await api('_phone/bili/status', { timeoutMs: 15000 })
+              if (!aliveRef.current) return
+              setBiliStatus(status)
+              const us = status?.update_state || {}
+              if (neroProgressActive(us) && rounds < 90) {
+                rounds += 1
+                biliUpdateTimer.current = setTimeout(() => { void poll() }, 2000)
+              } else {
+                setTip(us.message || '刷视频工具更新流程已结束')
+                setBusy('')
+              }
+            } catch {
+              if (aliveRef.current) setBusy('')
+            }
+          }
+          await poll()
+        } catch (error) {
+          setTip(error?.message || 'B站工具更新失败')
+          setBusy('')
+        }
+      }
+
+      const renderPopup = () => {
+        if (!topPopup || (hiddenPopupKey && hiddenPopupKey === popupKey)) return null
+        if (topPopup.type === 'announcement') {
+          return h('div', { className: 'gp-popup', role: 'dialog', 'aria-label': '群公告' },
+            h('strong', null, '📢 群公告'),
+            h('div', { className: 'gp-preline' }, topPopup.body || topPopup.title || ''),
+            h('button', { type: 'button', className: 'primary sm', onClick: () => dismissPopup(topPopup) }, '知道了'))
+        }
+        return h('div', { className: 'gp-popup', style: topPopup.type === 'at_me' ? { borderColor: 'var(--dsw-alias-state-error-primary)' } : undefined },
+          h('div', { className: 'gp-row between' },
+            h('span', { className: topPopup.type === 'at_me' ? 'gp-atpill' : 'gp-badge info' }, topPopup.type === 'at_me' ? '@我' : '新消息'),
+            h('button', { type: 'button', className: 'sm ghost', onClick: () => dismissPopup(topPopup) }, '×')),
+          h('strong', null, topPopup.title || (topPopup.type === 'at_me' ? '有人@我' : '通知')),
+          topPopup.body ? h('div', { className: 'gp-muted gp-preline' }, topPopup.body) : null)
+      }
+
+      return h('div', { className: 'gp-tab' },
+        tip ? h('div', { className: 'gp-banner info' }, h('span', { className: 'gp-grow' }, tip), h('button', { type: 'button', className: 'sm ghost', onClick: () => setTip('') }, '关闭')) : null,
+        h('div', { className: 'gp-phone-layout' },
+          h('div', { className: 'gp-phone-col' },
+            h('div', { className: 'gp-phone-shell' },
+              h('div', { className: 'gp-phone-notch' }),
+              h('div', { className: 'gp-phone-status' },
+                h('span', null, statusBar.time || '--:--'),
+                h('span', { className: 'gp-row', style: { gap: '8px', flexWrap: 'nowrap' } },
+                  h('span', { title: '信号' }, '▂▄▆'),
+                  h('span', null, statusBar.wifi === false ? 'WiFi×' : 'WiFi'),
+                  h('span', null, `🔋${statusBar.battery ?? '—'}%`))),
+              h('div', { className: 'gp-phone-screen' },
+                renderPopup(),
+                renderScreenBody()),
+              h('button', { type: 'button', className: 'gp-phone-homebar', title: '回到主屏 Home', style: { display: 'block', padding: 0, border: 0, cursor: 'pointer', minHeight: '4px', height: '4px' }, onClick: () => { void doAct('home') } })),
+            h('div', { className: 'gp-row', style: { justifyContent: 'center' } },
+              h('button', { type: 'button', className: 'sm', disabled: Boolean(busy), onClick: () => { void doAct('home') } }, 'Home 主屏'),
+              h('button', { type: 'button', className: 'sm', disabled: Boolean(busy), onClick: () => { void doAct('back') } }, '系统返回'),
+              h('button', { type: 'button', className: 'sm ghost', onClick: () => { void loadSnapshot(); void loadManagers() } }, '刷新快照')),
+            pacingTip ? h('div', { className: 'gp-banner warn', style: { background: 'rgba(230,170,40,0.14)', borderColor: 'var(--dsw-alias-state-warning-primary)' } },
+              h('span', { className: 'gp-grow' }, `${pacingTip.code === 'pacing_budget' ? '观看/操作时间预算提示' : pacingTip.code === 'phone_not_held' ? '手机门控提示' : '模拟手机提示'}：${pacingTip.text}`),
+              h('button', { type: 'button', className: 'sm ghost', onClick: () => setPacingTip(null) }, '知道了')) : null),
+
+          h('div', { className: 'gp-phone-col' },
+            h('section', { className: 'gp-card' },
+              h('div', { className: 'gp-cardhead' },
+                h('div', { className: 'gp-cardtitle' }, '手机兼容层与限制规则'),
+                h('span', { className: 'gp-badge' }, `active: ${activeApp || 'home'}`)),
+              h('div', { className: 'gp-muted' }, `屏幕规则：${limitsText}`),
+              h('div', { className: 'gp-faint' }, `角标汇总：${badgeSummary}`),
+              h('div', { className: 'gp-grid' },
+                asArray(snapshot?.apps).map((app) => h('div', { key: app.id, className: 'gp-item' },
+                  h('div', { className: 'gp-itemhead' },
+                    h('strong', { className: 'gp-grow' }, app.name || app.id),
+                    h('span', { className: 'gp-badge' }, `v${app.version || '—'}`),
+                    app.updatable ? h('span', { className: 'gp-badge info' }, app.update_kind || '可更新') : null),
+                  h('div', { className: 'gp-chips' }, asArray(app.capabilities).map((cap) => h('span', { key: cap, className: 'gp-chip static' }, cap))))),
+                !asArray(snapshot?.apps).length ? h('div', { className: 'gp-muted' }, '连接 Phone Runtime 后显示已注册的 QQ / B站 / 浏览器兼容层信息。') : null),
+              h('h3', null, '维护层执行审计（最近 8 条）'),
+              h('div', { className: 'gp-col' },
+                traceItems.slice(0, 8).map((item, index) => h('div', { key: item.id || index, className: 'gp-row', style: { fontSize: '11.5px', justifyContent: 'space-between' } },
+                  h('span', { className: 'gp-mono gp-grow' }, `${item.tool || item.action || item.intent || '?'} · actor=${item.actor || '—'}`),
+                  h('span', { className: item.ok === false ? 'gp-err' : 'gp-ok' }, item.ok === false ? '失败' : 'ok'),
+                  h('span', { className: 'gp-faint' }, item.elapsed_ms !== undefined ? `${item.elapsed_ms}ms` : (item.duration_ms !== undefined ? `${item.duration_ms}ms` : (item.time || item.created_at || ''))))),
+                !traceItems.length ? h('div', { className: 'gp-faint' }, '暂无维护层工具调用记录') : null)),
+
+            h('section', { className: 'gp-card' },
+              h('div', { className: 'gp-cardhead' },
+                h('div', { className: 'gp-cardtitle' }, 'QQ 详细管理（NeroNet / OneBot）'),
+                h('span', { className: `gp-badge ${qqStatus?.bridge_running ? 'ok' : ''}` }, qqStatus?.bridge_running ? '桥运行中' : '桥未运行')),
+              h('div', { className: 'gp-muted' }, `原生模式：${nativeText}`),
+              h('div', { className: 'gp-col' },
+                h('div', { className: 'gp-fieldlabel' }, '检测到的官方 QQ 进程（点击选中 BotPid）'),
+                qqProcs.map((proc) => h('button', { key: proc.pid, type: 'button', className: `sm ghost${String(botPid) === String(proc.pid) ? ' primary' : ''}`, style: { justifyContent: 'flex-start', textAlign: 'left' }, onClick: () => setBotPid(String(proc.pid)) },
+                  `PID ${proc.pid} (${proc.w || '?'}×${proc.h || '?'}) · ${proc.main_window_title || '无窗口标题'} · ${shortText(proc.path || '', 48)}`)),
+                !qqProcs.length ? h('div', { className: 'gp-faint' }, '未检测到官方 QQ 进程；可先点上方「打开 QQ 登录窗」或纯后台待机。') : null),
+              h('div', { className: 'gp-formrow' },
+                h(Field, { label: 'bot_pid（留空=只后台待机，不注入）', grow: true }, h('input', { value: botPid, placeholder: '专用机器人小号 PID', onChange: (e) => setBotPid(e.target.value) })),
+                h(Field, { label: 'admin_pid（排除的个人 QQ）', grow: true }, h('input', { value: adminPid, placeholder: String(qqStatus?.admin_pid_suggestion || ''), onChange: (e) => setAdminPid(e.target.value) }))),
+              h('label', { className: 'gp-check' },
+                h('input', { type: 'checkbox', checked: confirmInject, onChange: (e) => setConfirmInject(e.target.checked) }),
+                h('span', null, '我确认允许 NeroNet 向所选 BotPid 注入组件（仅限专用小号）')),
+              h('div', { className: 'gp-chips' },
+                h('button', { type: 'button', className: 'primary sm', disabled: Boolean(busy), onClick: startConfiguredBridge }, '启动/重启桥'),
+                h('button', { type: 'button', className: 'sm', disabled: Boolean(busy), onClick: () => simpleQqPost('qq/neronet/stop', '停止桥') }, '停止桥'),
+                h('button', { type: 'button', className: 'sm', disabled: Boolean(busy), onClick: () => simpleQqPost('qq/neronet/configure', 'OneBot 配置写入') }, '写入/重载 OneBot 配置')),
+              botPid.trim() && !confirmInject ? h('div', { className: 'gp-faint gp-warn' }, '已填写 bot_pid 但未勾选注入确认：启动时将仅后台待机（confirm_inject=false）。') : null,
+              h('div', { className: 'gp-kv' },
+                h('dt', null, '安装 / 版本'), h('dd', null, `${qqStatus?.installed ? '已安装' : '未安装'} · ${qqStatus?.installed_version || '—'}（最新 ${qqStatus?.latest_version || '—'}）`),
+                h('dt', null, 'readiness'), h('dd', null, `${readiness.state || '—'} · ready=${Boolean(readiness.ready)} · waitingForLogin=${Boolean(readiness.waitingForLogin)} · ${readiness.reason || '—'}`),
+                h('dt', null, 'OneBot HTTP'), h('dd', null, `reachable=${Boolean(onebot.reachable)} · online=${Boolean(onebot.online)} · self_id=${onebot.self_id || '—'}`),
+                h('dt', null, 'OneBot WebUI'), h('dd', { className: 'gp-mono' }, qqStatus?.webui_port ? `http://127.0.0.1:${qqStatus.webui_port}（请在浏览器新标签打开）` : '—'))),
+
+            h('section', { className: 'gp-card' },
+              h('div', { className: 'gp-cardtitle' }, 'B站管理'),
+              h('div', { className: 'gp-row between' },
+                h('div', { className: 'gp-muted' }, biliLogin.logged_in ? `已登录：${biliLogin.mid_masked || 'B站账号'}` : '未登录 B站（搜索/公开视频可用，扫码可解锁个人功能）'),
+                h('div', { className: 'gp-chips' },
+                  h('button', { type: 'button', className: 'sm', disabled: Boolean(busy), onClick: getBiliQr }, '获取B站登录二维码'),
+                  biliLogin.logged_in ? h('button', { type: 'button', className: 'sm danger', onClick: () => { void (async () => { await api('_phone/bili/logout', { method: 'POST', body: {} }); await loadManagers() }).catch((e) => setTip(e?.message || '退出失败')) } }, '退出登录') : null)),
+              biliQr?.qr_image_data_url ? h('div', { className: 'gp-row' },
+                h('img', { src: biliQr.qr_image_data_url, alt: 'B站登录二维码', style: { width: '160px', height: '160px', objectFit: 'contain', borderRadius: '8px', border: '1px solid var(--dsw-alias-border-l2)' } }),
+                h('div', { className: 'gp-col' },
+                  h('span', { className: biliLoginDone ? 'gp-ok' : 'gp-muted' }, biliLoginDone ? '✓ 已扫码登录成功' : (biliQrStatus?.status_text || '请用 B站 App 扫码（每 2 秒自动检查）')),
+                  h('span', { className: 'gp-faint gp-mono' }, biliQr.qrcode_key ? `key: ${shortText(biliQr.qrcode_key, 20)}` : ''))) : null,
+              h('div', { className: 'gp-row between' },
+                h('span', { className: 'gp-muted' }, `yt-dlp：${yt.version || '未安装'} / 最新 ${yt.latest_version || '—'} · Whisper：${valueText(biliStatus?.tools?.whisper_model, 40)}`),
+                h('button', { type: 'button', className: 'primary sm', disabled: Boolean(busy), onClick: updateBiliTools }, busy === 'bili-update' ? '下载/更新中…' : '一键下载/更新刷视频工具')),
+              neroProgressActive(biliUpdate) || busy === 'bili-update' ? h('div', { className: 'gp-col', style: { gap: '4px' } },
+                h('div', { className: 'gp-mini-progress' }, h('span', { style: { width: `${biliProgress}%` } })),
+                h('span', { className: 'gp-faint' }, `${biliUpdate.message || biliProgress + '%'}${asArray(biliUpdate.log_tail).length ? ` · ${asArray(biliUpdate.log_tail).slice(-1)[0]}` : ''}`)) : null,
+              h('div', { className: 'gp-faint' }, 'B站数据接口无需下载本体，视频流/抽帧工具与 yt-dlp 支持在线自更新。')),
+
+            h('section', { className: 'gp-card' },
+              h('div', { className: 'gp-cardtitle' }, 'AI 使用提示'),
+              h('p', { className: 'gp-muted' }, 'AI 在 DSH 里通过 galaxy_phone_act 工具操作模拟手机，先用 galaxy_phone_status 查看门控与屏幕。外部真实消息与手机画面仍受 Hub 手机门控：手机不在手上时会被拒绝（phone_not_held），AI 需先调用 galaxy_world_act 执行 take phone 拿到手机。'),
+              h('p', { className: 'gp-muted' }, '你在本页操作左侧模拟器时使用 actor=human，只是人类在改变模拟器屏幕，不会替 AI 绕过门控：AI 通过 /ai/screen 和 galaxy_phone_act 依然检查 Hub 的 held 状态。')))))
+    }
+
+    // -----------------------------------------------------------------------
     // Page
     // -----------------------------------------------------------------------
 
@@ -3468,6 +4217,7 @@ window.__ModuleLoader__.load({
           h('nav', { className: 'gp-nav', 'aria-label': 'Galaxy 面板导航' },
             h('div', { className: 'gp-navsearch' },
               h('input', { value: navQuery, placeholder: '搜索功能…', onChange: (e) => setNavQuery(e.target.value), 'aria-label': '搜索面板功能' })),
+            h(QQSidebarCard, { api: apiRequest, onOpenPhoneApps: () => setTab('phoneapps') }),
             groups.map((g) => {
               const items = visibleTabs.filter((item) => item.group === g)
               if (!items.length) return null
@@ -3489,6 +4239,7 @@ window.__ModuleLoader__.load({
               h('span', { className: 'gp-grow' }, `后端离线${connError ? `：${connError}` : ''}。插件找到可执行文件时会自动启动，面板每 ${Math.round(POLL_MS / 1000)} 秒重试。`),
               h('button', { type: 'button', className: 'primary sm', onClick: () => refreshAll(true) }, '重试连接')) : null,
             tab === 'overview' ? h(OverviewTab, tabProps) : null,
+            tab === 'phoneapps' ? h(PhoneAppsTab, tabProps) : null,
             tab === 'maint' ? h(MaintenanceTab, tabProps) : null,
             tab === 'models' ? h(ModelSettingsTab, tabProps) : null,
             tab === 'knowledge' ? h(KnowledgeTab, tabProps) : null,
