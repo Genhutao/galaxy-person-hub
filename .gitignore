@@ -1,0 +1,12 @@
+# build output (source rebuild via scripts/build_windows.bat)
+galaxy_plugin/build/
+# scratch / local runtime
+.tmp/
+.galaxy-person/
+*.log
+# python / node caches
+__pycache__/
+*.pyc
+.pytest_cache/
+node_modules/
+.env

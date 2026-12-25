@@ -1,0 +1,60 @@
+{
+  "name": "dsh-galaxy-person",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Galaxy Person Hub adapter for DeepSeek Harness: 21 galaxy_* host tools by default (legacy 20 + read-only galaxy_environment; 11 in layered consciousness/maintenance mode incl. galaxy_mind_turn), compact persona/self_core/surroundings (time/weather/sleep/today + fixed/dynamic world)/phone-gating/L4 memory-entry/L4 tacit (默契贴片: imagery/feelings/associations, not motive instructions)/world/memory prompt section, /api/galaxy backend proxy, DSH bridge prepare/observe, and a React dashboard panel.",
+  "license": "MIT",
+  "main": "./index.js",
+  "exports": {
+    ".": "./index.js",
+    "./client": "./client.js",
+    "./locale/*.json": "./locale/*.json",
+    "./icon": "./icon.svg"
+  },
+  "files": [
+    "index.js",
+    "client.js",
+    "cordis.patch.yml",
+    "locale/*.json",
+    "docs",
+    "icon.svg",
+    "bin",
+    "README.md"
+  ],
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    },
+    "compatibility": {
+      "dsh": ">=0.2.0-0 || ^0.3.0-0",
+      "node": ">=20",
+      "modes": [
+        "desktop",
+        "web"
+      ]
+    },
+    "client": {
+      "platform": "web",
+      "immediately": true,
+      "inject": [
+        "@deepseek-ai/dsh-client-locale",
+        "@deepseek-ai/dsh-client-ui-layout",
+        "@deepseek-ai/dsh-client-ui-sidebar"
+      ]
+    }
+  },
+  "keywords": [
+    "deepseek-harness",
+    "dsh-plugin",
+    "galaxy-person",
+    "persona",
+    "memory",
+    "world",
+    "outbox"
+  ],
+  "engines": {
+    "node": ">=20",
+    "dsh": ">=0.2.0-0 || ^0.3.0-0"
+  }
+}
