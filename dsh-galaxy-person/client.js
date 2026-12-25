@@ -232,7 +232,7 @@ window.__ModuleLoader__.load({
 .galaxy-person .gp-table th{text-align:left;font-weight:600;color:var(--dsw-alias-label-secondary);padding:7px 8px;border-bottom:1px solid var(--dsw-alias-border-l2);white-space:nowrap;font-size:12px}
 .galaxy-person .gp-table td{padding:8px;vertical-align:middle;border-bottom:1px solid var(--dsw-alias-border-l1);overflow-wrap:anywhere}
 .galaxy-person .gp-table tr:last-child td{border-bottom:0}
-.galaxy-person .gp-agentrow{display:grid;grid-template-columns:minmax(190px,260px) minmax(0,1fr);gap:14px;align-items:center;padding:7px 12px;border:1px solid var(--dsw-alias-border-l1);border-radius:10px;background:var(--dsw-alias-bg-base)}
+.galaxy-person .gp-agentrow{display:grid;grid-template-columns:minmax(190px,260px) minmax(0,1fr) minmax(155px,195px);gap:12px;align-items:center;padding:7px 12px;border:1px solid var(--dsw-alias-border-l1);border-radius:10px;background:var(--dsw-alias-bg-base)}
 .galaxy-person .gp-agentname{font-weight:600;font-size:13px;display:flex;align-items:center;gap:6px;flex-wrap:wrap}
 .galaxy-person .gp-agentdesc{font-size:11.5px;color:var(--dsw-alias-label-tertiary);margin-top:2px;line-height:1.5}
 .galaxy-person .gp-agentselect{width:100%;font-size:12.5px;padding:6px 8px}
@@ -245,7 +245,7 @@ window.__ModuleLoader__.load({
 .galaxy-person .gp-meterbox{border:1px solid var(--dsw-alias-border-l1);border-radius:10px;padding:9px 11px;background:var(--dsw-alias-bg-base)}
 .galaxy-person .gp-meterbox .k{font-size:11px;color:var(--dsw-alias-label-tertiary)}
 .galaxy-person .gp-meterbox .v{font-size:18px;font-weight:650;font-variant-numeric:tabular-nums}
-@media (max-width:980px){.galaxy-person .gp-shell{grid-template-columns:176px minmax(0,1fr)}.galaxy-person .gp-agentrow{grid-template-columns:minmax(0,1fr)}}
+@media (max-width:1100px){.galaxy-person .gp-shell{grid-template-columns:184px minmax(0,1fr)}.galaxy-person .gp-agentrow{grid-template-columns:minmax(0,1fr)}}
 @media (max-width:760px){.galaxy-person .gp-shell{grid-template-columns:minmax(0,1fr)}.galaxy-person .gp-nav{flex-direction:row;flex-wrap:nowrap;overflow-x:auto;border-right:0;border-bottom:1px solid var(--dsw-alias-border-l2);padding:6px 8px}.galaxy-person .gp-navgroup,.galaxy-person .gp-navsearch{display:none}.galaxy-person .gp-navbtn{width:auto;white-space:nowrap}.galaxy-person .gp-navfoot{display:none}.galaxy-person .gp-main{padding:10px 12px 24px}}
 `
 
@@ -2819,6 +2819,46 @@ window.__ModuleLoader__.load({
           g.items.map((m) => h('option', { key: m.key, value: m.key }, m.label || `${m.name}（${m.id}）`)))))
     }
 
+    const EFFORT_LABELS = {
+      off: '关闭思考（off）',
+      minimal: '极简（minimal）',
+      low: '低（low）',
+      medium: '中（medium）',
+      high: '高（high）',
+      xhigh: '超高（xhigh）',
+      max: '极高（max）',
+    }
+
+    function effortOptionsFor(catalog, modelKey) {
+      const models = asArray(catalog && catalog.models)
+      const found = modelKey ? models.find((m) => m.key === modelKey) : null
+      const r = found && found.reasoning
+      if (r && Array.isArray(r.efforts) && r.efforts.length) {
+        const opts = [{ value: '', label: `默认强度${r.default_effort ? `（${EFFORT_LABELS[r.default_effort] || r.default_effort}）` : ''}` }]
+        for (const e of r.efforts) {
+          const id = String(e.id || '')
+          if (id) opts.push({ value: id, label: EFFORT_LABELS[id] || id })
+        }
+        return opts
+      }
+      return [
+        { value: '', label: '默认强度（跟随模型）' },
+        { value: 'off', label: EFFORT_LABELS.off },
+        { value: 'minimal', label: EFFORT_LABELS.minimal },
+        { value: 'low', label: EFFORT_LABELS.low },
+        { value: 'medium', label: EFFORT_LABELS.medium },
+        { value: 'high', label: EFFORT_LABELS.high },
+      ]
+    }
+
+    function EffortSelect({ catalog, modelKey, value, onChange, style }) {
+      const opts = effortOptionsFor(catalog, modelKey)
+      const known = opts.some((o) => o.value === (value || ''))
+      return h('select', { value: value || '', onChange: (event) => onChange(event.target.value), className: 'gp-agentselect', style },
+        value && !known ? h('option', { value }, `${value}（当前）`) : null,
+        opts.map((o) => h('option', { key: o.value || '__default', value: o.value }, o.label)))
+    }
+
     function splitModelKey(key) {
       const raw = String(key || '').trim()
       if (!raw) return { provider: '', model: '' }
@@ -2834,7 +2874,10 @@ window.__ModuleLoader__.load({
       const [loaded, setLoaded] = useState(false)
       const [mainMode, setMainMode] = useState('auto')
       const [mainKey, setMainKey] = useState('')
+      const [mainEffort, setMainEffort] = useState('')
       const [agentKeys, setAgentKeys] = useState({})
+      const [agentEfforts, setAgentEfforts] = useState({})
+      const [bulkEffort, setBulkEffort] = useState('__choose')
       const [agentFilter, setAgentFilter] = useState('')
       const [bulkKey, setBulkKey] = useState('')
       const [saving, setSaving] = useState(false)
@@ -2857,13 +2900,17 @@ window.__ModuleLoader__.load({
           const m = a.main || {}
           setMainMode(m.mode || 'auto')
           setMainKey(m.mode === 'model' && m.model ? (m.provider ? `${m.provider}::${m.model}` : m.model) : '')
+          setMainEffort(m.reasoning_effort || '')
           const keys = {}
+          const efforts = {}
           const am = (a && a.agents) || {}
           for (const info of MAINT_AGENT_INFO) {
             const item = am[info.id] || {}
             keys[info.id] = item.model ? (item.provider ? `${item.provider}::${item.model}` : item.model) : ''
+            efforts[info.id] = item.reasoning_effort || ''
           }
           setAgentKeys(keys)
+          setAgentEfforts(efforts)
         } catch (e) {
           setNotice({ tone: 'err', text: `读取已保存模型配置失败：${e && e.message ? e.message : String(e)}` })
         }
@@ -2878,10 +2925,10 @@ window.__ModuleLoader__.load({
         setNotice(null)
         try {
           const main = mainMode === 'model' && mainKey
-            ? { mode: 'model', ...splitModelKey(mainKey) }
-            : { mode: mainMode === 'model' ? 'auto' : mainMode }
+            ? { mode: 'model', ...splitModelKey(mainKey), reasoning_effort: mainEffort }
+            : { mode: mainMode === 'model' ? 'auto' : mainMode, reasoning_effort: mainEffort }
           const agents = {}
-          for (const info of MAINT_AGENT_INFO) agents[info.id] = splitModelKey(agentKeys[info.id] || '')
+          for (const info of MAINT_AGENT_INFO) agents[info.id] = { ...splitModelKey(agentKeys[info.id] || ''), reasoning_effort: agentEfforts[info.id] || '' }
           const body = { main, agents }
           if (catalog && catalog.bridge_base) body.bridge = { base_url: catalog.bridge_base, enabled: true }
           await api('model-assignments', { method: 'POST', body, timeoutMs: 15000 })
@@ -2900,6 +2947,19 @@ window.__ModuleLoader__.load({
         for (const info of MAINT_AGENT_INFO) next[info.id] = bulkKey
         setAgentKeys(next)
         setNotice({ tone: 'ok', text: '已批量填入下拉框（尚未保存，确认后点击底部「保存全部模型设置」生效）。' })
+      }
+
+      const applyBulkEffort = (includeMain) => {
+        if (bulkEffort === '__choose') {
+          setNotice({ tone: 'warn', text: '请先在左侧选择要批量应用的思考强度。' })
+          return
+        }
+        const next = {}
+        for (const info of MAINT_AGENT_INFO) next[info.id] = bulkEffort
+        setAgentEfforts(next)
+        if (includeMain) setMainEffort(bulkEffort)
+        const label = EFFORT_LABELS[bulkEffort] || (bulkEffort === '' ? '默认强度' : bulkEffort)
+        setNotice({ tone: 'ok', text: `已把思考强度「${label}」填入${includeMain ? '主 AI 和全部维护 Agent' : '全部维护 Agent'}（尚未保存，点击底部「保存全部模型设置」生效）。` })
       }
 
       const addManual = () => {
@@ -2954,6 +3014,9 @@ window.__ModuleLoader__.load({
                   catalog, value: mainKey, onChange: setMainKey,
                   emptyLabel: '请选择模型…', allowEmpty: false,
                 })) : null,
+              h(Field, { label: '主 AI 思考强度（reasoning effort）' },
+                h(EffortSelect, { catalog, modelKey: mainMode === 'model' ? mainKey : '', value: mainEffort, onChange: setMainEffort })),
+              h('p', { className: 'gp-faint' }, '思考强度在通过桥接调用模型时生效；若所选模型不支持该强度档位，桥接会自动改用模型默认强度并在回执中注明，不会让对话报错。'),
               h('details', { className: 'gp-details' },
                 h('summary', null, '列表里没有？手动输入模型标识'),
                 h('div', { className: 'gp-detailsbody' },
@@ -2979,11 +3042,30 @@ window.__ModuleLoader__.load({
               h('p', { className: 'gp-subtle' }, '每个子 agent 独立选择模型；默认「内置规则」不额外调用模型、稳定快速。需要 LLM 增强的 agent（KB 归纳 / L4 归纳 / Manager 派单 / L2 摘要 / 3 位评审员 / Mind 小时审查）在指定模型后启用 LLM。')),
             h('div', { className: 'gp-row' },
               h('input', { value: agentFilter, placeholder: '筛选 agent…', onChange: (e) => setAgentFilter(e.target.value), style: { minWidth: '140px' } }))),
-          h('div', { className: 'gp-banner', style: { marginBottom: '2px' } },
-            h('span', { className: 'gp-faint' }, '批量设置：'),
-            h(ModelSelect, { catalog, value: bulkKey, onChange: setBulkKey, emptyLabel: '内置规则（不调用模型）', style: { width: 'auto', minWidth: '220px' } }),
-            h('button', { type: 'button', className: 'sm', onClick: applyBulk }, '应用到全部'),
-            h('button', { type: 'button', className: 'sm ghost', onClick: () => { const next = {}; for (const a of MAINT_AGENT_INFO) next[a.id] = mainKey; setAgentKeys(next) } }, '全部填入当前主模型')),
+          h('div', { className: 'gp-card', style: { background: 'var(--gp-soft-bg)', padding: '10px 12px' } },
+            h('div', { className: 'gp-row', style: { gap: '8px' } },
+              h('strong', { style: { fontSize: '12.5px' } }, '批量思考强度：'),
+              h('select', { value: bulkEffort, onChange: (e) => setBulkEffort(e.target.value), className: 'gp-agentselect', style: { width: 'auto', minWidth: '180px' } },
+                h('option', { value: '__choose' }, '选择思考强度…'),
+                h('option', { value: '' }, '恢复默认强度'),
+                h('option', { value: 'off' }, EFFORT_LABELS.off),
+                h('option', { value: 'minimal' }, EFFORT_LABELS.minimal),
+                h('option', { value: 'low' }, EFFORT_LABELS.low),
+                h('option', { value: 'medium' }, EFFORT_LABELS.medium),
+                h('option', { value: 'high' }, EFFORT_LABELS.high),
+                h('option', { value: 'xhigh' }, EFFORT_LABELS.xhigh),
+                h('option', { value: 'max' }, EFFORT_LABELS.max)),
+              h('button', { type: 'button', className: 'sm primary', onClick: () => applyBulkEffort(false) }, '批量应用到全部维护 Agent'),
+              h('button', { type: 'button', className: 'sm', onClick: () => applyBulkEffort(true) }, '批量应用到主 AI + 全部 Agent')),
+            h('div', { className: 'gp-row', style: { marginTop: '6px', gap: '8px' } },
+              h('span', { className: 'gp-faint' }, '批量模型：'),
+              h(ModelSelect, { catalog, value: bulkKey, onChange: setBulkKey, emptyLabel: '内置规则（不调用模型）', style: { width: 'auto', minWidth: '220px' } }),
+              h('button', { type: 'button', className: 'sm', onClick: applyBulk }, '批量应用到全部 Agent'),
+              h('button', { type: 'button', className: 'sm ghost', onClick: () => { const next = {}; for (const a of MAINT_AGENT_INFO) next[a.id] = mainKey; setAgentKeys(next) } }, '全部填入当前主模型'))),
+          h('div', { className: 'gp-agentrow', style: { border: '0', background: 'transparent', paddingBottom: '0' } },
+            h('span', { className: 'gp-faint', style: { fontWeight: 600 } }, 'Agent / 职责'),
+            h('span', { className: 'gp-faint', style: { fontWeight: 600 } }, '使用模型'),
+            h('span', { className: 'gp-faint', style: { fontWeight: 600 } }, '思考强度')),
           h('div', { className: 'gp-col', style: { gap: '8px' } },
             visibleAgents.map((info) => h('div', { key: info.id, className: 'gp-agentrow' },
               h('div', null,
@@ -2992,6 +3074,10 @@ window.__ModuleLoader__.load({
               h(ModelSelect, {
                 catalog, value: agentKeys[info.id] || '', onChange: (key) => setAgentKeys((prev) => ({ ...prev, [info.id]: key })),
                 emptyLabel: '内置规则（不调用模型）',
+              }),
+              h(EffortSelect, {
+                catalog, modelKey: agentKeys[info.id] || '', value: agentEfforts[info.id] || '',
+                onChange: (eff) => setAgentEfforts((prev) => ({ ...prev, [info.id]: eff })),
               })))),
           h('div', { className: 'gp-row', style: { marginTop: '4px' } },
             h('button', { type: 'button', className: 'primary', disabled: saving || !loaded, onClick: () => void save() }, saving ? '保存中…' : '保存全部模型设置'),
@@ -3006,11 +3092,12 @@ window.__ModuleLoader__.load({
             ? h('div', { style: { overflowX: 'auto' } },
               h('table', { className: 'gp-table' },
                 h('thead', null, h('tr', null,
-                  h('th', null, 'Agent'), h('th', null, '触发方式'), h('th', null, '使用模型 / 模式'), h('th', null, '状态'), h('th', null, '耗时'), h('th', null, '时间'))),
+                  h('th', null, 'Agent'), h('th', null, '触发方式'), h('th', null, '使用模型 / 模式'), h('th', null, '思考强度'), h('th', null, '状态'), h('th', null, '耗时'), h('th', null, '时间'))),
                 h('tbody', null, runs.slice(0, 10).map((r) => h('tr', { key: r.id || `${r.agent}-${r.created_at}` },
                   h('td', null, r.agent || '?'),
                   h('td', null, shortText(r.trigger || '', 24)),
                   h('td', { className: 'gp-mono' }, r.model || 'heuristic'),
+                  h('td', null, r.output && r.output.reasoning_effort ? r.output.reasoning_effort : '—'),
                   h('td', null, h(Badge, { tone: r.status === 'ok' || r.status === 'done' ? 'ok' : 'warn' }, r.status || '?')),
                   h('td', null, `${Math.round(Number(r.ms) || 0)}ms`),
                   h('td', { className: 'gp-faint' }, fmtTime(r.created_at)))))))

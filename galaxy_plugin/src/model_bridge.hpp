@@ -46,6 +46,8 @@ public:
     // Main AI model override: returns route key ("provider::model") when main
     // assignment mode == "model" and model non-empty; empty string otherwise.
     std::string main_route_key() const;
+    std::string main_effort() const;
+    std::string agent_effort(const std::string& agent) const;
 
     bool agent_llm_enabled(const std::string& agent) const;
     std::string agent_model_label(const std::string& agent) const;

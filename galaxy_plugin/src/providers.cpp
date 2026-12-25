@@ -409,6 +409,7 @@ ProviderResult OpenAICompatProvider::chat(const json& messages, int max_tokens, 
         // Ask OpenAI-compatible servers for a JSON object when the caller expects
         // the contract. Some gateways reject response_format; disable and retry.
         if (use_json) payload["response_format"] = {{"type", "json_object"}};
+        if (!reasoning_effort_.empty()) payload["reasoning_effort"] = reasoning_effort_;
         HttpResult hr = http_request("POST", endpoint(), jdump(payload), headers, timeout_);
         if (!hr.error.empty()) throw ProviderError("upstream error: " + hr.error);
         if ((hr.status == 400 || hr.status == 422) && use_json &&
@@ -468,6 +469,9 @@ ProviderResult OpenAICompatProvider::chat(const json& messages, int max_tokens, 
             out.completion_tokens = usage.value("completion_tokens", 0);
             out.raw = {{"latency_ms", round4(ms_since(t0))}, {"max_tokens_used", used_max},
                        {"reasoning_only", false}};
+            if (data.contains("galaxy_reasoning") && data["galaxy_reasoning"].is_object()) {
+                out.raw["galaxy_reasoning"] = data["galaxy_reasoning"];
+            }
             out.latency_ms = ms_since(t0);
             return out;
         }

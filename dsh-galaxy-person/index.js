@@ -1831,6 +1831,19 @@ export function apply(ctx, rawConfig = {}) {
       try { list = await llm.listModels(p.id) } catch { list = [] }
       for (const m of (Array.isArray(list) ? list : [])) {
         if (!m || typeof m.id !== 'string' || !m.id) continue
+        let reasoning = null
+        if (models.length < 40 && typeof llm.resolveModelInfo === 'function') {
+          try {
+            const info = await llm.resolveModelInfo(p.id, m.id)
+            const r = info && info.reasoning
+            if (r && Array.isArray(r.efforts)) {
+              reasoning = {
+                efforts: r.efforts.map((e) => ({ id: String(e.id || e), name: String(e.name || e.id || e) })),
+                default_effort: r.defaultEffort ? String(r.defaultEffort) : '',
+              }
+            }
+          } catch { reasoning = null }
+        }
         models.push({
           key: `${p.id}::${m.id}`,
           provider: p.id,
@@ -1838,6 +1851,7 @@ export function apply(ctx, rawConfig = {}) {
           id: m.id,
           name: m.name || m.id,
           label: `${m.name || m.id}（${p.name || p.id}）`,
+          reasoning,
         })
       }
     }
@@ -1908,8 +1922,26 @@ export function apply(ctx, rawConfig = {}) {
     const timeoutMs = Math.max(5000, Math.min(180000, Number(payload.timeout_ms || (target.model && systemParts.length > 1500 ? 90000 : 40000)) || 90000))
     const ctrl = new AbortController()
     const timer = setTimeout(() => { try { ctrl.abort() } catch { /* noop */ } }, timeoutMs)
+    const reqEffortRaw = String(payload.reasoning_effort || '').trim().toLowerCase()
+    const reqEffort = (reqEffortRaw === 'none') ? 'off' : ((reqEffortRaw === 'default' || reqEffortRaw === 'auto') ? '' : reqEffortRaw)
+    let reasoningIgnoredNote = ''
     try {
-      const call = await llm.prepareCall({ provider: target.provider, model: target.model, maxTokens }, ctrl.signal)
+      let call
+      try {
+        const cfg = { provider: target.provider, model: target.model, maxTokens }
+        if (reqEffort) cfg.reasoningEffort = reqEffort
+        call = await llm.prepareCall(cfg, ctrl.signal)
+      } catch (prepErr) {
+        const msg = String(prepErr && prepErr.message ? prepErr.message : prepErr || '')
+        const code = String(prepErr && prepErr.code ? prepErr.code : '')
+        if (reqEffort && (code === 'UNSUPPORTED_REASONING_EFFORT' || msg.includes('reasoning effort') || msg.includes('reasoningEffort'))) {
+          // Graceful fallback: model does not accept the requested effort value -> run with model default.
+          reasoningIgnoredNote = shortText(msg, 180)
+          call = await llm.prepareCall({ provider: target.provider, model: target.model, maxTokens }, ctrl.signal)
+        } else {
+          throw prepErr
+        }
+      }
       const options = {
         ...(call.config || {}),
         messages: conv,
@@ -1942,6 +1974,11 @@ export function apply(ctx, rawConfig = {}) {
         object: 'chat.completion',
         created: Math.floor(Date.now() / 1000),
         model: `${target.provider}::${target.model}`,
+        galaxy_reasoning: {
+          requested: reqEffort || null,
+          applied: reasoningIgnoredNote ? null : (reqEffort || null),
+          note: reasoningIgnoredNote || null,
+        },
         choices: [{ index: 0, message: { role: 'assistant', content: text }, finish_reason: finishReason === 'max-tokens' ? 'length' : 'stop' }],
       }
     } finally {

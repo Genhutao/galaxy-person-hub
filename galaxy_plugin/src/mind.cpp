@@ -575,6 +575,7 @@ json MindEngine::run_hourly_bucket(const std::string& bucket, json& st, double& 
     std::string now = now_iso();
     json result = {{"labels", labels}, {"before", before}, {"after", after},
                    {"model", mind_model.empty() ? "deterministic-rule+agent" : mind_model},
+                   {"reasoning_effort", (models_ && models_->agent_llm_enabled("mind_curator")) ? models_->agent_effort("mind_curator") : ""},
                    {"expression", expression_of(st)}, {"manager", "approved_bounded"},
                    {"safety_note", "agent 微调仅在每小时 bounds 内；超出/冲突回退规则基础值；规则先落地。"}};
     db_.exec("INSERT INTO mm_hourly_reviews(id,world_date,hour,status,window_event_ids_json,rule_deltas_json,"

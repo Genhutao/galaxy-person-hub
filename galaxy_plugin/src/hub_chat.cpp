@@ -640,6 +640,8 @@ json PersonHub::chat_impl_locked(const ChatParams& p) {
             {
                 HubUnlockGuard ug(mu_);
                 auto rp = models_.make_route_provider(route_key, 90.0, true);
+                std::string eff = models_.main_effort();
+                if (!eff.empty()) rp->set_reasoning_effort(eff);
                 int mt = p.max_tokens > 0 ? p.max_tokens : cfg_.upstream_max_tokens;
                 double temp = p.temperature < 0 ? cfg_.upstream_temperature : p.temperature;
                 pres = rp->chat(messages, mt, temp);
@@ -647,6 +649,16 @@ json PersonHub::chat_impl_locked(const ChatParams& p) {
             meta = {{"mode", "dsh_bridge"}, {"model", route_key}, {"fallback", false},
                     {"fallback_from", nullptr}, {"latency_ms", pres.latency_ms},
                     {"prompt_tokens", pres.prompt_tokens}, {"completion_tokens", pres.completion_tokens}};
+            std::string eff_req = models_.main_effort();
+            if (!eff_req.empty()) meta["reasoning_effort"] = eff_req;
+            if (pres.raw.contains("galaxy_reasoning") && pres.raw["galaxy_reasoning"].is_object()) {
+                const json& gr = pres.raw["galaxy_reasoning"];
+                if (gr.contains("applied") && gr["applied"].is_string()) meta["applied_reasoning_effort"] = jstr(gr, "applied", "");
+                else meta["applied_reasoning_effort"] = nullptr;
+                if (gr.contains("note") && gr["note"].is_string() && !jstr(gr, "note", "").empty()) {
+                    meta["reasoning_note"] = jstr(gr, "note", "");
+                }
+            }
             routed_done = true;
         } catch (const std::exception& e) {
             std::string why = e.what();

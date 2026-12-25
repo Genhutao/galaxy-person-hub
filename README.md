@@ -38,6 +38,7 @@ node --test tests/test_dsh_plugin.mjs
 
 - DSH 内「Galaxy 人格」面板深度重构：分组侧边栏（概览 / 维护层 / 记忆与线索 / 人格与对话 / 运行与审计）+ 功能搜索、顶部主模型徽标；新增「维护总览」（L4/审批/留言板/日切/精神/视野）、「知识库」、「模型与 Agent」；线索页首次安装干净、支持隐藏碎片词；「模型与 Agent」可一键清空运行数据（保留模型设置）。
 - **模型分配桥接**：下拉列表来自 DSH Host `ctx.llm` 当前模型目录（`/api/galaxy/_dsh/models`）；主 AI 与 9 个维护 agent 各自选择模型后，Hub 通过 DSH Host 的 OpenAI 兼容桥（`/api/galaxy/_dsh/v1/chat/completions` → `ctx.llm.prepareCall`）调用所选模型，无需另填 API Key；评审模型失败 fail-closed，其余回退规则/上游。
+- **思考强度（reasoning_effort）**：主 AI 与 9 个维护 agent 均可独立设置思考强度（按所选模型能力列出 off/low/medium/high/max 等），支持一键批量应用到全部 Agent 或主 AI + 全部 Agent；模型不支持该档位时桥接自动回退模型默认强度并在回执注明。
 - 新增测试 `tests/test_model_assignments.py`（主模型路由、L2/KB/评审 LLM、评审失败 fail-closed、reset 保留模型设置）。
 
 ## 已知缺口（如实记录）

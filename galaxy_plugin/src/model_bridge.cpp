@@ -12,6 +12,16 @@ namespace {
 
 std::string trim_str(const std::string& s) { return trim(s); }
 
+std::string normalize_effort(const std::string& raw) {
+    std::string e = to_lower_ascii(trim(raw));
+    if (e.empty() || e == "default" || e == "auto") return "";
+    if (e == "none") e = "off";
+    for (char c : e) {
+        if (!((c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '-' || c == '_')) return "";
+    }
+    return e.size() <= 24 ? e : "";
+}
+
 std::string cfg_bridge_default() {
     const char* e = std::getenv("GALAXY_DSH_BRIDGE_URL");
     if (e && *e) return trim(std::string(e));
@@ -81,12 +91,14 @@ json ModelBridge::get() const {
     }
     for (const auto& a : agent_names()) {
         if (!out["agents"].contains(a)) {
-            out["agents"][a] = {{"provider", ""}, {"model", ""}, {"key", ""}};
+            out["agents"][a] = {{"provider", ""}, {"model", ""}, {"key", ""}, {"reasoning_effort", ""}};
         } else {
             json& e = out["agents"][a];
             std::string p = jstr(e, "provider", "");
             std::string m = jstr(e, "model", "");
-            e = {{"provider", p}, {"model", m}, {"key", m.empty() ? "" : (p.empty() ? m : p + "::" + m)}};
+            std::string eff = normalize_effort(jstr(e, "reasoning_effort", ""));
+            e = {{"provider", p}, {"model", m}, {"key", m.empty() ? "" : (p.empty() ? m : p + "::" + m)},
+                 {"reasoning_effort", eff}};
         }
     }
     std::string mmode = to_lower_ascii(trim_str(jstr(out["main"], "mode", "auto")));
@@ -94,7 +106,8 @@ json ModelBridge::get() const {
     std::string mp = jstr(out["main"], "provider", "");
     std::string mm = jstr(out["main"], "model", "");
     out["main"] = {{"mode", mmode}, {"provider", mp}, {"model", mm},
-                   {"key", mm.empty() ? "" : (mp.empty() ? mm : mp + "::" + mm)}};
+                   {"key", mm.empty() ? "" : (mp.empty() ? mm : mp + "::" + mm)},
+                   {"reasoning_effort", normalize_effort(jstr(out["main"], "reasoning_effort", ""))}};
     return out;
 }
 
@@ -112,18 +125,29 @@ json ModelBridge::set(const json& body) {
         if (body["main"].contains("mode")) m["mode"] = body["main"]["mode"];
         if (body["main"].contains("provider")) m["provider"] = jstr(body["main"], "provider", "");
         if (body["main"].contains("model")) m["model"] = jstr(body["main"], "model", "");
+        if (body["main"].contains("reasoning_effort")) m["reasoning_effort"] = normalize_effort(jstr(body["main"], "reasoning_effort", ""));
         cur["main"] = m;
     }
     if (body.is_object() && body.contains("agents") && body["agents"].is_object()) {
-        for (auto it = body["agents"].begin(); it != body["agents"].end(); ++it) {
-            std::string name = it.key();
-            if (std::find(agent_names().begin(), agent_names().end(), name) == agent_names().end()) continue;
-            if (!it.value().is_object()) continue;
+        // Wildcard "*" applies batch fields to all agents first; per-agent keys override.
+        auto apply_entry = [&](const std::string& name, const json& patch) {
+            if (std::find(agent_names().begin(), agent_names().end(), name) == agent_names().end() || !patch.is_object()) return;
             json e = cur["agents"][name];
-            if (it.value().contains("provider")) e["provider"] = jstr(it.value(), "provider", "");
-            if (it.value().contains("model")) e["model"] = jstr(it.value(), "model", "");
-            if (trim_str(jstr(e, "model", "")).empty()) e = {{"provider", ""}, {"model", ""}};
+            if (patch.contains("provider")) e["provider"] = jstr(patch, "provider", "");
+            if (patch.contains("model")) e["model"] = jstr(patch, "model", "");
+            if (patch.contains("reasoning_effort")) e["reasoning_effort"] = normalize_effort(jstr(patch, "reasoning_effort", ""));
+            std::string eff = normalize_effort(jstr(e, "reasoning_effort", ""));
+            if (trim_str(jstr(e, "model", "")).empty()) e = {{"provider", ""}, {"model", ""}, {"reasoning_effort", eff}};
+            else e["reasoning_effort"] = eff;
             cur["agents"][name] = e;
+        };
+        auto wit = body["agents"].find("*");
+        if (wit != body["agents"].end() && wit->is_object()) {
+            for (const auto& name : agent_names()) apply_entry(name, *wit);
+        }
+        for (auto it = body["agents"].begin(); it != body["agents"].end(); ++it) {
+            if (it.key() == "*") continue;
+            apply_entry(it.key(), it.value());
         }
     }
     envtime::kv_set(db_, "model_assignments", cur);
@@ -139,6 +163,17 @@ bool ModelBridge::bridge_enabled() const { return jbool(get()["bridge"], "enable
 std::string ModelBridge::bridge_base_url() const {
     std::string b = jstr(get()["bridge"], "base_url", "");
     return b.empty() ? cfg_bridge_default() : b;
+}
+
+std::string ModelBridge::main_effort() const {
+    return normalize_effort(jstr(get()["main"], "reasoning_effort", ""));
+}
+
+std::string ModelBridge::agent_effort(const std::string& agent) const {
+    json g = get();
+    auto it = g["agents"].find(agent);
+    if (it == g["agents"].end()) return "";
+    return normalize_effort(jstr(*it, "reasoning_effort", ""));
 }
 
 std::string ModelBridge::main_route_key() const {
@@ -191,6 +226,7 @@ std::optional<std::string> ModelBridge::call_agent(const std::string& agent, con
     std::string prov = trim_str(jstr(e, "provider", ""));
     std::string route = prov.empty() ? model : prov + "::" + model;
     auto prov_inst = make_provider(route, timeout_sec, max_tokens, true);
+    prov_inst->set_reasoning_effort(agent_effort(agent));
     json msgs = json::array({{{"role", "system"}, {"content", system}}, {{"role", "user"}, {"content", user}}});
     try {
         ProviderResult r = prov_inst->chat(msgs, max_tokens, 0.2);

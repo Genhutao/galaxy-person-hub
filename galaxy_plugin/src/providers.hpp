@@ -60,8 +60,11 @@ public:
     std::string endpoint() const;
     const std::string& model() const { return model_; }
     const std::string& base_url() const { return base_url_; }
+    void set_reasoning_effort(std::string effort) { reasoning_effort_ = std::move(effort); }
+    const std::string& reasoning_effort() const { return reasoning_effort_; }
 
 private:
+    std::string reasoning_effort_;
     std::string base_url_;
     std::string api_key_;
     std::string model_;

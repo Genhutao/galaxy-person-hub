@@ -217,10 +217,15 @@ std::string AgentRuntime::record_run(const std::string& agent, const std::string
     std::string now = now_ms_iso();
     std::string mdl = model_used.empty() ? std::string("heuristic") : model_used;
     std::string prov = model_used.empty() ? std::string("deterministic") : std::string("dsh_bridge");
+    json out_json = output.is_object() ? output : json({{"result", output}});
+    if (models_) {
+        std::string eff = models_->agent_effort(agent);
+        if (!eff.empty() && (models_->agent_llm_enabled(agent) || !model_used.empty())) out_json["reasoning_effort"] = eff;
+    }
     db_.exec("INSERT INTO mm_agent_runs(id,agent,task_id,trigger,input_refs_json,output_json,status,model,provider,"
              "tokens_in,tokens_out,ms,cost_est,error,fallback_used,created_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
              json::array({id, agent, task_id.empty() ? json(nullptr) : json(task_id), trigger, jdump(input_refs),
-                          jdump(output), status, mdl, prov, 0, 0, round4(ms), 0.0,
+                          jdump(out_json), status, mdl, prov, 0, 0, round4(ms), 0.0,
                           error.empty() ? json(nullptr) : json(error), 0, now}));
     emit("agent_run_finished", {{"run_id", id}, {"agent", agent}, {"trigger", trigger},
                                 {"task_id", task_id.empty() ? json(nullptr) : json(task_id)},

@@ -3109,7 +3109,15 @@ test('DSH Host LLM bridge exposes current model list and OpenAI-compatible chat 
       }
       return [{ provider, id: 'qwen-local', name: '本地 Qwen' }]
     },
+    async resolveModelInfo(provider, model) {
+      return { provider, model, name: model, reasoning: { efforts: [{ id: 'off' }, { id: 'low' }, { id: 'high' }], defaultEffort: 'low' } }
+    },
     async prepareCall(config) {
+      if (config.reasoningEffort === 'invalid-level') {
+        const err = new Error(`model does not support reasoning effort "${config.reasoningEffort}"`)
+        err.code = 'UNSUPPORTED_REASONING_EFFORT'
+        throw err
+      }
       prepCalls.push(config)
       return {
         config: { ...config },
@@ -3135,6 +3143,7 @@ test('DSH Host LLM bridge exposes current model list and OpenAI-compatible chat 
     const cat = await res.json()
     assert.equal(cat.ok, true)
     assert.equal(cat.models.length, 3, `expected 3 models from two providers: ${JSON.stringify(cat.models)}`)
+    assert.deepEqual(cat.models[0].reasoning.efforts.map((e) => e.id), ['off', 'low', 'high'], 'catalog should expose model reasoning efforts')
     assert.equal(cat.models[0].key, 'deepseek-official::deepseek-flash')
     assert.ok(String(cat.bridge_base).includes('/api/galaxy/_dsh/v1'))
     assert.equal(backend.requests.length, beforeBackendCount, 'model catalog must be served by Host, not forwarded to Hub')
@@ -3142,7 +3151,7 @@ test('DSH Host LLM bridge exposes current model list and OpenAI-compatible chat 
     res = await fetch(`${host.url}/api/galaxy/_dsh/v1/chat/completions`, {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ model: 'local-lab::qwen-local', messages: [{ role: 'system', content: 'sys' }, { role: 'user', content: 'hi' }], max_tokens: 256 }),
+      body: JSON.stringify({ model: 'local-lab::qwen-local', messages: [{ role: 'system', content: 'sys' }, { role: 'user', content: 'hi' }], max_tokens: 256, reasoning_effort: 'high' }),
     })
     const rawOut = await res.text()
     assert.equal(res.status, 200, `bridge chat failed (${res.status}): ${rawOut}`)
@@ -3151,6 +3160,19 @@ test('DSH Host LLM bridge exposes current model list and OpenAI-compatible chat 
     assert.equal(prepCalls[0].provider, 'local-lab')
     assert.equal(prepCalls[0].model, 'qwen-local')
     assert.equal(prepCalls[0].maxTokens, 256)
+    assert.equal(prepCalls[0].reasoningEffort, 'high', 'bridge passes reasoning_effort -> reasoningEffort to DSH llm')
+
+    // Unsupported effort value falls back to model default (second attempt without reasoningEffort).
+    res = await fetch(`${host.url}/api/galaxy/_dsh/v1/chat/completions`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ model: 'local-lab::qwen-local', messages: [{ role: 'user', content: 'hi' }], reasoning_effort: 'invalid-level' }),
+    })
+    assert.equal(res.status, 200)
+    const fallbackOut = await res.json()
+    assert.equal(fallbackOut.galaxy_reasoning.requested, 'invalid-level')
+    assert.equal(fallbackOut.galaxy_reasoning.applied, null)
+    assert.ok(String(fallbackOut.galaxy_reasoning.note).includes('reasoning effort'))
   } finally {
     await host.close()
     dispose()

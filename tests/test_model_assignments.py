@@ -32,7 +32,8 @@ class BridgeMock:
                 model = str(body.get("model", ""))
                 msgs = body.get("messages") or []
                 sys = next((m.get("content", "") for m in msgs if m.get("role") == "system"), "")
-                outer.calls.append({"model": model, "system": sys, "max_tokens": body.get("max_tokens")})
+                eff = body.get("reasoning_effort")
+                outer.calls.append({"model": model, "system": sys, "max_tokens": body.get("max_tokens"), "effort": eff})
                 if model.endswith("fail-model"):
                     payload = b'{"error":{"message":"forced model outage"}}'
                     self.send_response(500)
@@ -58,6 +59,7 @@ class BridgeMock:
                     payload = json.dumps({
                         "id": "cmpl_mock", "object": "chat.completion",
                         "model": model,
+                        "galaxy_reasoning": {"requested": eff, "applied": eff, "note": None} if eff else None,
                         "choices": [{"index": 0, "message": {"role": "assistant", "content": content}, "finish_reason": "stop"}],
                     }, ensure_ascii=False).encode("utf-8")
                     self.send_response(200)
@@ -209,6 +211,36 @@ def test_model_assignment_main_and_agents_and_reset_clean_panel(factory):
             # If hard gate rejected first (e.g. cooldown), that is also non-applied.
             assert res_bad["status"] == "rejected"
 
+        # 4b) Reasoning effort for main + agents (batch wildcard + per-agent override).
+        saved_e = c.admin_post("/api/model-assignments", {
+            "main": {"reasoning_effort": "high"},
+            "agents": {"*": {"reasoning_effort": "medium"}, "kb_ingestion": {"reasoning_effort": "low"}},
+        })
+        ag = saved_e["assignments"]
+        assert ag["main"]["reasoning_effort"] == "high"
+        assert ag["agents"]["manager"]["reasoning_effort"] == "medium", ag["agents"]["manager"]
+        assert ag["agents"]["kb_ingestion"]["reasoning_effort"] == "low"
+
+        # Main bridge call receives reasoning_effort=high and surfaces applied effort.
+        bm.calls.clear()
+        r_eff = c.post("/api/chat", {"text": "思考一下核桃的意思", "thread_id": tid, "provider": "auto"})
+        assert r_eff["provider"].get("reasoning_effort") == "high", (r_eff["provider"], r_eff.get("warnings"))
+        main_calls = [x for x in bm.calls if x["model"] == "deepseek-official::main-x"]
+        assert main_calls and main_calls[0]["effort"] == "high", main_calls
+
+        # Manager uses rule model (no LLM call) while KB agent uses effort=low override (not wildcard medium).
+        bm.calls.clear()
+        req2 = c.admin_post("/api/maintenance/board", {
+            "kind": "request", "from_agent": "context_curator", "to_agent": "kb_ingestion",
+            "subject": "再归纳核桃", "payload": {"text": "核桃第二次归纳测试", "cues": ["核桃"]},
+            "evidence": ["evt_seed2"]})
+        assert req2["board"]["status"] == "done"
+        assert not [x for x in bm.calls if x["model"].startswith("deepseek-official::main-x") or "manager" in x["system"].lower()[:30]]
+        kb_calls = [x for x in bm.calls if x["model"] == "lab-p::kb-m"]
+        assert kb_calls and kb_calls[-1]["effort"] == "low", kb_calls
+        runs2 = [x for x in c.get("/api/maintenance/runs")["items"] if x["agent"] == "kb_ingestion"]
+        assert runs2 and runs2[0]["output"].get("reasoning_effort") == "low", runs2[0]["output"].get("reasoning_effort")
+
         # 5) Clean panel reset clears events/cues/cards/runs but keeps model settings.
         assert c.get("/api/cues")["cues"], "expected cues to exist before reset"
         reset = c.admin_post("/api/maintenance/reset-runtime", {})
@@ -221,5 +253,6 @@ def test_model_assignment_main_and_agents_and_reset_clean_panel(factory):
         assert len(evs) <= 2 and (not evs or evs[-1]["topic"] == "runtime_data_reset")
         kept = c.get("/api/model-assignments")["assignments"]
         assert kept["main"]["model"] == "main-x" and kept["agents"]["kb_ingestion"]["model"] == "kb-m"
+        assert kept["main"]["reasoning_effort"] == "high" and kept["agents"]["kb_ingestion"]["reasoning_effort"] == "low"
     finally:
         bm.close()
