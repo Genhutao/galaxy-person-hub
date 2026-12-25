@@ -900,7 +900,7 @@ class BilibiliApp:
         lines.append(f"已抽帧{fr['frame_count']}张(本区间 {pos_before:.0f}s-{pos_after:.0f}s) · 剩余预算 {remaining_budget:.1f}s")
         if fr["sheet_url"]:
             lines.append(f"本步拼图 {fr['sheet_url']}")
-        return {
+        result = {
             "ok": True,
             "bvid": bvid,
             "position_before": round(pos_before, 2),
@@ -923,12 +923,12 @@ class BilibiliApp:
             "current_subtitle": clip(current_sub, 120),
             "lines": fit_screen_lines(lines, max_lines=10, max_chars=78),
         }
-        if self.player:
-            if fr["sheet_url"]:
-                self.player["last_sheet_url"] = fr["sheet_url"]
-            self.player["current_subtitle"] = clip(current_sub, 120)
-            if self.current_card and self.current_card.get("up_name"):
-                self.player["up_name"] = self.current_card.get("up_name")
+        if fr["sheet_url"]:
+            p["last_sheet_url"] = fr["sheet_url"]
+        p["current_subtitle"] = clip(current_sub, 120)
+        if self.current_card and self.current_card.get("up_name"):
+            p["up_name"] = self.current_card.get("up_name")
+        return result
 
     # alias required by spec
     def advance(self, seconds: float = 10) -> Dict[str, Any]:
