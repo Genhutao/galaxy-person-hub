@@ -1,5 +1,6 @@
 #include "mind.hpp"
 
+#include "model_bridge.hpp"
 #include "envtime.hpp"
 
 #include <algorithm>
@@ -533,6 +534,29 @@ json MindEngine::run_hourly_bucket(const std::string& bucket, json& st, double& 
     if (ir >= 45) ag_ir -= 1.0;
     if (f < 40) ag_f += 0.5;
     if (cl < 40) ag_f -= 1.0;
+    std::string mind_model;
+    if (models_ && models_->agent_llm_enabled("mind_curator")) {
+        std::string merr;
+        json st_view = {{"energy", e}, {"focus", f}, {"irritability", ir}, {"visual_clarity", cl},
+                        {"intoxication", ix}, {"hour", hour}, {"sleep_debt", r4(debt)}};
+        auto raw = models_->call_agent(
+            "mind_curator",
+            "你是心智/情绪调理 agent（mind_curator）。基于当前状态与小时环境，给出微小的情绪/精力微调。"
+            "只输出 JSON：{\"energy\":数值,\"focus\":数值,\"irritability\":数值,\"visual_clarity\":数值,"
+            "\"labels\":[\"简短中文状态词\"]}。每项 delta 必须在 -2 到 2 之间（不得超界），labels 0-3 个。"
+            "只调表现/配额状态，不碰安全底线，不向用户发问。",
+            jdump(st_view), 260, &merr, 16.0);
+        json mj = raw ? parse_llm_json(*raw) : json(nullptr);
+        if (mj.is_object()) {
+            mind_model = models_->agent_model_label("mind_curator");
+            ag_e = clampd(jnum(mj, "energy", ag_e), -2.0, 2.0);
+            ag_f = clampd(jnum(mj, "focus", ag_f), -2.0, 2.0);
+            ag_ir = clampd(jnum(mj, "irritability", ag_ir), -2.0, 2.0);
+            ag_cl = clampd(jnum(mj, "visual_clarity", ag_cl), -2.0, 2.0);
+        } else {
+            mind_model = models_->agent_model_label("mind_curator") + " (rule-fallback)";
+        }
+    }
     e = clamp100(e + ag_e);
     f = clamp100(f + ag_f);
     ir = clamp100(ir + ag_ir);
@@ -550,6 +574,7 @@ json MindEngine::run_hourly_bucket(const std::string& bucket, json& st, double& 
     json labels = labels_of(st);
     std::string now = now_iso();
     json result = {{"labels", labels}, {"before", before}, {"after", after},
+                   {"model", mind_model.empty() ? "deterministic-rule+agent" : mind_model},
                    {"expression", expression_of(st)}, {"manager", "approved_bounded"},
                    {"safety_note", "agent 微调仅在每小时 bounds 内；超出/冲突回退规则基础值；规则先落地。"}};
     db_.exec("INSERT INTO mm_hourly_reviews(id,world_date,hour,status,window_event_ids_json,rule_deltas_json,"
@@ -564,6 +589,7 @@ json MindEngine::run_hourly_bucket(const std::string& bucket, json& st, double& 
                           jdump(after), 0, "[]", now}));
     emit("mind_hourly_reviewed", {{"world_date", date}, {"hour", hour}, {"labels", labels},
                                   {"rule_deltas", rule}, {"agent_deltas", agent},
+                                  {"model", mind_model.empty() ? "deterministic" : mind_model},
                                   {"manager_decision", "approved_bounded"}});
     return json{{"created", true}, {"world_date", date}, {"hour", hour}, {"labels", labels}};
 }

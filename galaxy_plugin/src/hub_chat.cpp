@@ -52,6 +52,7 @@ ChatParams parse_chat_params(const json& body, const std::string& default_platfo
     p.allow_cross_thread = jbool(body, "allow_cross_thread", false);
     p.allow_roleplay = jbool(body, "allow_roleplay", false);
     p.provider = bstr(body, "provider", "auto");
+    p.model_route = bstr(body, "model_route", "");
     p.max_tokens = jint(body, "max_tokens", 0);
     p.temperature = bhas(body, "temperature") ? jnum(body, "temperature", -1.0) : -1.0;
     p.include_prompt = jbool(body, "include_prompt", false);
@@ -626,14 +627,44 @@ json PersonHub::chat_impl_locked(const ChatParams& p) {
     for (const auto& m : cp.messages) messages.push_back(m);
     json meta = json::object();
     ProviderResult pres;
-    try {
-        // Release the hub mutex while the (possibly slow) model call is in flight so
-        // /api/state, /api/events, health checks and other chats are not blocked.
-        // The guard reacquires the mutex on scope exit (including exceptions).
-        HubUnlockGuard ug(mu_);
-        pres = router_.chat(messages, p.provider, p.max_tokens, p.temperature, meta, warnings);
-    } catch (const std::exception& e) {
-        throw ApiError(502, "provider_error", std::string("provider failed: ") + e.what());
+    // Resolve main-AI model override from model assignments (mode=="model") or
+    // explicit body "model_route": "<provider>::<model>". Explicit p.provider
+    // (e.g. mock/upstream/local) always wins over implicit assignment.
+    std::string route_key = p.model_route;
+    std::string prov_req = to_lower_ascii(trim(p.provider));
+    if (prov_req.rfind("route:", 0) == 0) route_key = p.provider.substr(6);
+    else if (route_key.empty() && (prov_req.empty() || prov_req == "auto")) route_key = models_.main_route_key();
+    bool routed_done = false;
+    if (!route_key.empty() && models_.bridge_enabled()) {
+        try {
+            {
+                HubUnlockGuard ug(mu_);
+                auto rp = models_.make_route_provider(route_key, 90.0, true);
+                int mt = p.max_tokens > 0 ? p.max_tokens : cfg_.upstream_max_tokens;
+                double temp = p.temperature < 0 ? cfg_.upstream_temperature : p.temperature;
+                pres = rp->chat(messages, mt, temp);
+            }
+            meta = {{"mode", "dsh_bridge"}, {"model", route_key}, {"fallback", false},
+                    {"fallback_from", nullptr}, {"latency_ms", pres.latency_ms},
+                    {"prompt_tokens", pres.prompt_tokens}, {"completion_tokens", pres.completion_tokens}};
+            routed_done = true;
+        } catch (const std::exception& e) {
+            std::string why = e.what();
+            warnings.push_back("dsh_bridge_fallback:" + utf8_truncate(why, 120));
+            meta["route_error"] = utf8_truncate(why, 200);
+            meta["assigned_model"] = route_key;
+        }
+    }
+    if (!routed_done) {
+        try {
+            // Release the hub mutex while the (possibly slow) model call is in flight so
+            // /api/state, /api/events, health checks and other chats are not blocked.
+            // The guard reacquires the mutex on scope exit (including exceptions).
+            HubUnlockGuard ug(mu_);
+            pres = router_.chat(messages, p.provider, p.max_tokens, p.temperature, meta, warnings);
+        } catch (const std::exception& e) {
+            throw ApiError(502, "provider_error", std::string("provider failed: ") + e.what());
+        }
     }
     ParsedOutput parsed = parse_model_output(pres.text);
     for (const auto& w : parsed.warnings) warnings.push_back(w);

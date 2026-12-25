@@ -14,7 +14,7 @@
  * Everything is scoped inside apply() so several plugin instances (and tests)
  * can coexist with different configs. Failures never escape into the host turn.
  */
-import { createHash } from 'node:crypto'
+import { createHash, randomUUID } from 'node:crypto'
 import { spawn } from 'node:child_process'
 import { existsSync, readFileSync, statSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
@@ -1811,6 +1811,196 @@ export function apply(ctx, rawConfig = {}) {
     }
   }
 
+  // ----- DSH Host LLM bridge (models catalog + OpenAI-compatible chat) -----
+  function getLlmService() {
+    try { return (typeof ctx.get === 'function' ? ctx.get('llm') : null) || ctx.llm || null } catch { return ctx.llm || null }
+  }
+
+  async function listDshModels() {
+    const llm = getLlmService()
+    if (!llm || typeof llm.listProviders !== 'function') {
+      return { ok: false, error: '当前 DSH Host 未暴露 llm 服务，无法读取模型目录' }
+    }
+    const providers = Array.isArray(llm.listProviders()) ? llm.listProviders() : []
+    const models = []
+    const providerRows = []
+    for (const p of providers) {
+      if (!p || !p.id) continue
+      providerRows.push({ id: p.id, name: p.name || p.id })
+      let list = []
+      try { list = await llm.listModels(p.id) } catch { list = [] }
+      for (const m of (Array.isArray(list) ? list : [])) {
+        if (!m || typeof m.id !== 'string' || !m.id) continue
+        models.push({
+          key: `${p.id}::${m.id}`,
+          provider: p.id,
+          provider_name: p.name || p.id,
+          id: m.id,
+          name: m.name || m.id,
+          label: `${m.name || m.id}（${p.name || p.id}）`,
+        })
+      }
+    }
+    // Fallback: if listProviders is empty, try configurable providers' settings paths.
+    if (!models.length && typeof llm.listConfigurableProviders === 'function') {
+      try {
+        const cfg = llm.listConfigurableProviders() || []
+        for (const entry of cfg) {
+          const id = entry.provider || entry.id
+          if (!id) continue
+          providerRows.push({ id, name: entry.displayName || id })
+        }
+      } catch { /* noop */ }
+    }
+    return { ok: true, providers: providerRows, models, count: models.length }
+  }
+
+  function resolveModelTarget(modelSpec, providers) {
+    const raw = String(modelSpec || '').trim()
+    const ids = new Set(providers.map((p) => p.id))
+    let provider = ''
+    let model = raw
+    if (raw.includes('::')) {
+      const at = raw.indexOf('::')
+      provider = raw.slice(0, at)
+      model = raw.slice(at + 2)
+    } else if (raw.includes('/')) {
+      const head = raw.slice(0, raw.indexOf('/'))
+      if (ids.has(head)) { provider = head; model = raw.slice(raw.indexOf('/') + 1) }
+    }
+    if (!provider) {
+      if (ids.has('deepseek-official')) provider = 'deepseek-official'
+      else provider = providers.length ? providers[0].id : 'deepseek-official'
+    }
+    return { provider, model }
+  }
+
+  async function runDshCompletion(payload) {
+    const llm = getLlmService()
+    if (!llm || typeof llm.prepareCall !== 'function') throw new Error('DSH llm service unavailable (prepareCall missing)')
+    const provs = typeof llm.listProviders === 'function' ? (llm.listProviders() || []) : []
+    const target = resolveModelTarget(payload.model, provs)
+    if (!target.model) throw new Error('model is required')
+    const srcMessages = Array.isArray(payload.messages) ? payload.messages : []
+    const systemParts = []
+    const conv = []
+    for (const m of srcMessages) {
+      if (!m || typeof m !== 'object') continue
+      const role = String(m.role || 'user')
+      let text = typeof m.content === 'string' ? m.content : ''
+      if (!text && Array.isArray(m.content)) {
+        text = m.content.map((b) => (b && typeof b.text === 'string' ? b.text : '')).filter(Boolean).join('\n')
+      }
+      if (!text.trim()) continue
+      if (role === 'system' || role === 'developer') systemParts.push(text)
+      else {
+        const isAsst = role === 'assistant'
+        conv.push({
+          id: randomUUID(),
+          role: isAsst ? 'assistant' : 'user',
+          content: [{ type: 'text', text }],
+          source: { kind: isAsst ? 'model' : 'user' },
+        })
+      }
+    }
+    if (!conv.length) throw new Error('messages must include at least one non-system message')
+    const maxTokens = Math.max(64, Math.min(8192, Number(payload.max_tokens || 1024) || 1024))
+    const timeoutMs = Math.max(5000, Math.min(180000, Number(payload.timeout_ms || (target.model && systemParts.length > 1500 ? 90000 : 40000)) || 90000))
+    const ctrl = new AbortController()
+    const timer = setTimeout(() => { try { ctrl.abort() } catch { /* noop */ } }, timeoutMs)
+    try {
+      const call = await llm.prepareCall({ provider: target.provider, model: target.model, maxTokens }, ctrl.signal)
+      const options = {
+        ...(call.config || {}),
+        messages: conv,
+        ...(systemParts.length ? { system: systemParts.join('\n\n') } : {}),
+        purpose: 'galaxy-person',
+        signal: ctrl.signal,
+      }
+      const texts = new Map()
+      const order = []
+      let finishReason = 'stop'
+      for await (const chunk of call.stream(options)) {
+        if (ctrl.signal.aborted) throw new Error('LLM call aborted (timeout)')
+        if (!chunk || typeof chunk !== 'object') continue
+        if (chunk.type === 'text-delta') {
+          const idx = chunk.index ?? 0
+          if (!texts.has(idx)) order.push(idx)
+          texts.set(idx, (texts.get(idx) || '') + String(chunk.text || ''))
+        } else if (chunk.type === 'block-end' && chunk.block && chunk.block.type === 'text') {
+          const idx = chunk.index ?? 0
+          if (!texts.has(idx)) order.push(idx)
+          texts.set(idx, String(chunk.block.text || ''))
+        } else if (chunk.type === 'finish' && chunk.reason) {
+          finishReason = String(chunk.reason)
+        }
+      }
+      const text = order.map((i) => texts.get(i) || '').join('\n').trim()
+      if (!text) throw new Error(`upstream returned empty text content (finish=${finishReason})`)
+      return {
+        id: 'chatcmpl-galaxy-' + Date.now(),
+        object: 'chat.completion',
+        created: Math.floor(Date.now() / 1000),
+        model: `${target.provider}::${target.model}`,
+        choices: [{ index: 0, message: { role: 'assistant', content: text }, finish_reason: finishReason === 'max-tokens' ? 'length' : 'stop' }],
+      }
+    } finally {
+      clearTimeout(timer)
+    }
+  }
+
+  let bridgeSyncedBase = ''
+  function syncBridgeUrlToHub(baseUrl) {
+    if (!baseUrl || bridgeSyncedBase === baseUrl) return
+    if (!getLlmService()) return
+    bridgeSyncedBase = baseUrl
+    // Best-effort push to Hub so main/agent model assignments route back here.
+    void fetch(`${cfg.backendUrl}/api/model-assignments/bridge?auto=1`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', 'x-galaxy-admin': '1', accept: 'application/json' },
+      body: JSON.stringify({ base_url: baseUrl, enabled: true }),
+    }).then(() => {}).catch(() => { bridgeSyncedBase = '' })
+  }
+
+  async function handleDshBridge(req, res, method, rest) {
+    const parsed = new URL(String(req.url || '/'), 'http://localhost')
+    const hostHeader = String(req.headers?.host || '').trim()
+    const bridgeBase = `http://${hostHeader || '127.0.0.1:18765'}/api/galaxy/_dsh/v1`
+    if (method === 'GET' && (rest === '_dsh/models' || rest === '_dsh/models/')) {
+      try {
+        const cat = await listDshModels()
+        writeJson(res, cat.ok ? 200 : 503, { ...cat, bridge_base: bridgeBase })
+      } catch (error) {
+        writeJson(res, 500, { ok: false, error: errorText(error), bridge_base: bridgeBase })
+      }
+      return true
+    }
+    if (method === 'POST' && (rest === '_dsh/v1/chat/completions' || rest === '_dsh/v1/chat/completions/')) {
+      let body
+      try {
+        const raw = await readRequestBody(req, cfg.maxBodyBytes)
+        body = raw && raw.length ? JSON.parse(raw.toString('utf8')) : {}
+      } catch (error) {
+        writeJson(res, 400, { error: { message: 'invalid JSON body', type: 'invalid_request_error' } })
+        return true
+      }
+      try {
+        const out = await runDshCompletion(body)
+        writeJson(res, 200, out)
+      } catch (error) {
+        writeJson(res, 502, { error: { message: shortText(errorText(error), 400), type: 'server_error' } })
+      }
+      return true
+    }
+    if (method === 'POST' && (rest === '_dsh/v1/models' || rest === '_dsh/models')) {
+      const cat = await listDshModels().catch(() => ({ ok: false }))
+      writeJson(res, 200, { ok: Boolean(cat.ok), data: (cat.models || []).map((m) => ({ id: m.key, object: 'model', owned_by: m.provider })) })
+      return true
+    }
+    writeJson(res, 404, { ok: false, error: `未知 DSH 桥接路径：${parsed.pathname}` })
+    return true
+  }
+
   async function proxyHandler(req, res) {
     try {
       if (!proxyOriginAllowed(req)) {
@@ -1818,6 +2008,14 @@ export function apply(ctx, rawConfig = {}) {
         return
       }
       const method = String(req.method || 'GET').toUpperCase()
+      const urlPathname = (() => { try { return new URL(String(req.url || '/'), 'http://localhost').pathname } catch { return '' } })()
+      const marker = urlPathname.indexOf(PATCH_PREFIX)
+      const rawRest = (marker >= 0 ? urlPathname.slice(marker + PATCH_PREFIX.length) : urlPathname).replace(/^\/+/, '').replace(/\/+$/, '')
+      if (rawRest.startsWith('_dsh/')) {
+        await handleDshBridge(req, res, method, rawRest)
+        return
+      }
+      if (req.headers?.host && rawRest && rawRest !== 'health') syncBridgeUrlToHub(`http://${String(req.headers.host)}/api/galaxy/_dsh/v1`)
       if (!['GET', 'POST', 'DELETE'].includes(method)) {
         try { res.setHeader?.('allow', 'GET, POST, DELETE') } catch { /* noop */ }
         writeJson(res, 405, { ok: false, error: `不支持的请求方法：${method}`, code: 'METHOD_NOT_ALLOWED' })

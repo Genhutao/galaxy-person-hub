@@ -30,9 +30,15 @@ python -m pytest tests/test_galaxy_plugin.py tests/test_memory_kb_hybrid.py test
 node --test tests/test_dsh_plugin.mjs
 ```
 
-- 回归：插件 pytest **175 passed**；仓库 `tests/` 全量 1563 passed/2 skipped/1 无关旧失败；DSH **28 passed**；selftest **14 组 ALL PASSED**；真实 DeepSeek `deepseek-flash` 与 Chromium 实测通过。
+- 回归：插件 pytest **176 passed**；仓库 `tests/` 全量 1563 passed/2 skipped/1 无关旧失败；DSH **29 passed**；selftest **14 组 ALL PASSED**；真实 DeepSeek `deepseek-flash` 与 Chromium 实测通过。
 - 交付包：[`dist/galaxy-person-plugin-1.0.0.zip`](dist/galaxy-person-plugin-1.0.0.zip)、[`dist/dsh-galaxy-person-1.0.0.zip`](dist/dsh-galaxy-person-1.0.0.zip)、[`dist/galaxy-person-hub-1.0.0-win64.zip`](dist/galaxy-person-hub-1.0.0-win64.zip)；校验见 [`dist/SHA256SUMS.txt`](dist/SHA256SUMS.txt)。
 - 维护层面板截图：[`galaxy_plugin/docs/screenshots/memory_maintenance_panel.png`](galaxy_plugin/docs/screenshots/memory_maintenance_panel.png)。
+
+## DSH 内面板与模型路由（本次新增）
+
+- DSH 内「Galaxy 人格」面板深度重构：分组侧边栏（概览 / 维护层 / 记忆与线索 / 人格与对话 / 运行与审计）+ 功能搜索、顶部主模型徽标；新增「维护总览」（L4/审批/留言板/日切/精神/视野）、「知识库」、「模型与 Agent」；线索页首次安装干净、支持隐藏碎片词；「模型与 Agent」可一键清空运行数据（保留模型设置）。
+- **模型分配桥接**：下拉列表来自 DSH Host `ctx.llm` 当前模型目录（`/api/galaxy/_dsh/models`）；主 AI 与 9 个维护 agent 各自选择模型后，Hub 通过 DSH Host 的 OpenAI 兼容桥（`/api/galaxy/_dsh/v1/chat/completions` → `ctx.llm.prepareCall`）调用所选模型，无需另填 API Key；评审模型失败 fail-closed，其余回退规则/上游。
+- 新增测试 `tests/test_model_assignments.py`（主模型路由、L2/KB/评审 LLM、评审失败 fail-closed、reset 保留模型设置）。
 
 ## 已知缺口（如实记录）
 

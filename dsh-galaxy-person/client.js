@@ -47,17 +47,20 @@ window.__ModuleLoader__.load({
     const DEFAULT_EVENT_FILTERS = { category: '', topic: '', q: '', thread: '', limit: 100 }
 
     const TABS = [
-      { id: 'overview', label: '总览' },
-      { id: 'selfcore', label: '自我核心' },
-      { id: 'chat', label: '对话' },
-      { id: 'persona', label: '人格' },
-      { id: 'events', label: '事件' },
-      { id: 'cues', label: '线索' },
-      { id: 'world', label: '世界' },
-      { id: 'actions', label: '动作' },
-      { id: 'memory', label: '记忆' },
-      { id: 'outbox', label: 'Outbox' },
-      { id: 'worker', label: '本地 Worker' },
+      { id: 'overview', label: '总览', group: '概览', desc: '人格、运行模式、最近活动与快捷入口' },
+      { id: 'maint', label: '维护总览', group: '维护层', desc: 'L4 灵魂核心与审批、留言板、当日层/日切、精神与视野' },
+      { id: 'models', label: '模型与 Agent', group: '维护层', desc: '从当前模型列表为主 AI 与维护层各 agent 指定模型，查看运行与经验' },
+      { id: 'knowledge', label: '知识库', group: '记忆与线索', desc: '知识卡、线索关系与 cue+语义混合检索（知识卡不会进入 L4）' },
+      { id: 'memory', label: '记忆', group: '记忆与线索', desc: '记忆的写入、检索、更正、遗忘与巩固' },
+      { id: 'cues', label: '线索', group: '记忆与线索', desc: '事件与记忆线索索引；仅作检索候选，不是事实' },
+      { id: 'selfcore', label: '自我核心', group: '人格与对话', desc: '忆 · 脑 · 觉 · 识 · 我五枢投影、时间河与世界模型' },
+      { id: 'chat', label: '对话', group: '人格与对话', desc: '与 Galaxy 对话，查看回复、动作、记忆与提示词回执' },
+      { id: 'persona', label: '人格', group: '人格与对话', desc: '9 组人格槽位、提案、长期角色与回滚' },
+      { id: 'world', label: '世界', group: '运行与审计', desc: '轻量物理场景、周围环境与可执行世界动作' },
+      { id: 'actions', label: '动作', group: '运行与审计', desc: '动作账本与自我状态：做了什么、失败与未完成' },
+      { id: 'events', label: '事件', group: '运行与审计', desc: '事件日志是事实源；按分类/线索筛选与详情' },
+      { id: 'outbox', label: 'Outbox', group: '运行与审计', desc: '统一出口：入队、投递回执与失败记录' },
+      { id: 'worker', label: '本地 Worker', group: '运行与审计', desc: '本地认知任务：L4、抽取、校验、巩固与敏感检测' },
     ]
 
     const GLYPHS = {
@@ -72,6 +75,9 @@ window.__ModuleLoader__.load({
       memory: 'M4 3h6.4L12.8 5.4V13H4zM6 7h4M6 9.6h4',
       outbox: 'M2.8 8.8 13 3.4l-4 9.4-1.8-3.7zM7.2 9.1 13 3.4',
       worker: 'M5.4 5.4h5.2v5.2H5.4zM8 2.4v3M8 10.6v3M2.4 8h3M10.6 8h3',
+      maint: 'M8 2.4v2.4M8 11.2v2.4M2.4 8h2.4M11.2 8h2.4M8 5.4a2.6 2.6 0 1 0 0 5.2 2.6 2.6 0 0 0 0-5.2Z',
+      models: 'M3 3.5h10v3.5H3zM3 9h10v3.5H3zM5 5.2h.01M5 10.8h.01',
+      knowledge: 'M3.5 3h5.5l3 3v7h-8.5zM8.5 3v3.5H12M5.5 8.5h5M5.5 10.5h4',
     }
 
     const CSS = `
@@ -204,7 +210,43 @@ window.__ModuleLoader__.load({
 .galaxy-person .gp-faculty .gp-item{padding:5px 7px;background:var(--gp-soft-bg)}
 .galaxy-person .gp-scroll{max-height:300px;overflow:auto}
 @media (max-width:900px){.galaxy-person .gp-chat{grid-template-columns:minmax(0,1fr)}.galaxy-person .gp-split{grid-template-columns:minmax(0,1fr)}.galaxy-person .gp-threads{max-height:200px}}
-@media (max-width:760px){.galaxy-person .gp-shell{grid-template-columns:minmax(0,1fr)}.galaxy-person .gp-nav{flex-direction:row;flex-wrap:nowrap;overflow-x:auto;border-right:0;border-bottom:1px solid var(--dsw-alias-border-l2);padding:6px 8px}.galaxy-person .gp-navbtn{width:auto;white-space:nowrap}.galaxy-person .gp-navfoot{display:none}.galaxy-person .gp-main{padding:10px 10px 24px}}
+.galaxy-person .gp-shell{grid-template-columns:212px minmax(0,1fr)}
+.galaxy-person .gp-top{padding:12px 20px;gap:12px;background:var(--dsw-alias-bg-layer-1)}
+.galaxy-person .gp-top-main{display:flex;flex-direction:column;gap:2px;min-width:0}
+.galaxy-person .gp-top-sub{font-size:12px;color:var(--dsw-alias-label-secondary);overflow-wrap:anywhere}
+.galaxy-person .gp-nav{padding:10px 10px 14px;gap:0;overflow-y:auto}
+.galaxy-person .gp-navgroup{margin:11px 6px 4px;font-size:11px;font-weight:600;letter-spacing:.04em;color:var(--dsw-alias-label-tertiary);user-select:none}
+.galaxy-person .gp-navgroup:first-of-type{margin-top:2px}
+.galaxy-person .gp-navbtn{padding:7px 10px;font-size:12.5px;gap:9px}
+.galaxy-person .gp-navbtn.active{background:var(--dsw-alias-bg-layer-3);box-shadow:inset 2.5px 0 0 var(--dsw-alias-state-business-primary)}
+.galaxy-person .gp-navsearch{padding:4px 2px 6px}
+.galaxy-person .gp-navsearch input{width:100%;font-size:12px;padding:5px 9px}
+.galaxy-person .gp-main{padding:16px 20px 32px;gap:14px}
+.galaxy-person .gp-pagehead{display:flex;align-items:flex-start;justify-content:space-between;gap:12px;flex-wrap:wrap;padding:2px 0 4px}
+.galaxy-person .gp-pagehead h2{font-size:16px;font-weight:650}
+.galaxy-person .gp-subtle{font-size:12px;color:var(--dsw-alias-label-secondary);line-height:1.6}
+.galaxy-person .gp-card{padding:14px 16px;border-radius:12px;gap:10px}
+.galaxy-person .gp-cardhead{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap}
+.galaxy-person .gp-cardtitle{font-size:14px;font-weight:650}
+.galaxy-person .gp-table{width:100%;border-collapse:collapse;font-size:12.5px}
+.galaxy-person .gp-table th{text-align:left;font-weight:600;color:var(--dsw-alias-label-secondary);padding:7px 8px;border-bottom:1px solid var(--dsw-alias-border-l2);white-space:nowrap;font-size:12px}
+.galaxy-person .gp-table td{padding:8px;vertical-align:middle;border-bottom:1px solid var(--dsw-alias-border-l1);overflow-wrap:anywhere}
+.galaxy-person .gp-table tr:last-child td{border-bottom:0}
+.galaxy-person .gp-agentrow{display:grid;grid-template-columns:minmax(190px,260px) minmax(0,1fr);gap:14px;align-items:center;padding:7px 12px;border:1px solid var(--dsw-alias-border-l1);border-radius:10px;background:var(--dsw-alias-bg-base)}
+.galaxy-person .gp-agentname{font-weight:600;font-size:13px;display:flex;align-items:center;gap:6px;flex-wrap:wrap}
+.galaxy-person .gp-agentdesc{font-size:11.5px;color:var(--dsw-alias-label-tertiary);margin-top:2px;line-height:1.5}
+.galaxy-person .gp-agentselect{width:100%;font-size:12.5px;padding:6px 8px}
+.galaxy-person .gp-cuepill{display:inline-flex;align-items:center;gap:6px;border:1px solid var(--dsw-alias-border-l2);border-radius:999px;padding:5px 11px;background:var(--dsw-alias-bg-base);cursor:pointer;font-size:12.5px}
+.galaxy-person .gp-cuepill:hover{border-color:var(--dsw-alias-state-business-primary);background:var(--gp-soft-bg)}
+.galaxy-person .gp-cuepill b{font-weight:600}
+.galaxy-person .gp-cuepill span{font-size:11px;color:var(--dsw-alias-state-business-primary);background:var(--gp-soft-bg);border-radius:999px;padding:0 6px}
+.galaxy-person .gp-cuewall{display:flex;flex-wrap:wrap;gap:8px;align-items:flex-start}
+.galaxy-person .gp-meterrow{display:grid;grid-template-columns:repeat(auto-fit,minmax(110px,1fr));gap:8px}
+.galaxy-person .gp-meterbox{border:1px solid var(--dsw-alias-border-l1);border-radius:10px;padding:9px 11px;background:var(--dsw-alias-bg-base)}
+.galaxy-person .gp-meterbox .k{font-size:11px;color:var(--dsw-alias-label-tertiary)}
+.galaxy-person .gp-meterbox .v{font-size:18px;font-weight:650;font-variant-numeric:tabular-nums}
+@media (max-width:980px){.galaxy-person .gp-shell{grid-template-columns:176px minmax(0,1fr)}.galaxy-person .gp-agentrow{grid-template-columns:minmax(0,1fr)}}
+@media (max-width:760px){.galaxy-person .gp-shell{grid-template-columns:minmax(0,1fr)}.galaxy-person .gp-nav{flex-direction:row;flex-wrap:nowrap;overflow-x:auto;border-right:0;border-bottom:1px solid var(--dsw-alias-border-l2);padding:6px 8px}.galaxy-person .gp-navgroup,.galaxy-person .gp-navsearch{display:none}.galaxy-person .gp-navbtn{width:auto;white-space:nowrap}.galaxy-person .gp-navfoot{display:none}.galaxy-person .gp-main{padding:10px 12px 24px}}
 `
 
     // -----------------------------------------------------------------------
@@ -754,7 +796,7 @@ window.__ModuleLoader__.load({
 
           h('section', { className: 'gp-card' },
             h('h2', null, '连接与认证'),
-            h('p', { className: 'gp-muted' }, `面板优先请求 Host 代理 ${PROXY_ROOT}/*；失败时自动回退直连 ${DIRECT_BASE}（读操作会带查询、写操作照常执行）。`),
+            h('p', { className: 'gp-muted' }, mode === 'proxy' ? `当前经 DSH Host 代理（${PROXY_ROOT}/*）连接本部署的隔离后端，不直连其他实例。` : `当前直连后端（${DIRECT_BASE}）。`),
             h('div', { className: 'gp-row' },
               h(Badge, { tone: online ? 'ok' : 'err' }, online ? '后端在线' : '后端离线'),
               h(Badge, null, mode === 'direct' ? '当前：直连回退' : '当前：DSH 代理'),
@@ -1744,41 +1786,64 @@ window.__ModuleLoader__.load({
     // -----------------------------------------------------------------------
 
     function CuesTab(props) {
-      const { api, refreshTick, openCue, openThread } = props
-      const poll = usePolling(() => api('cues', { query: { limit: 100 } }), [refreshTick])
+      const { api, refreshTick, openCue } = props
+      const poll = usePolling(() => api('cues', { query: { limit: 120 } }), [refreshTick])
       const [filter, setFilter] = useState('')
+      const [hideNested, setHideNested] = useState(true)
+      const [sortBy, setSortBy] = useState('count')
+      const [limit, setLimit] = useState(36)
       const cues = asArray(poll.data && poll.data.cues)
-      const filtered = filter.trim()
-        ? cues.filter((cue) => (`${cue.cue || ''} ${asArray(cue.threads).join(' ')}`).toLowerCase().includes(filter.trim().toLowerCase()))
-        : cues
+      const q = filter.trim().toLowerCase()
+      const sorted = [...cues].sort((a, b) => {
+        if (sortBy === 'time') return String(b.last_at || '').localeCompare(String(a.last_at || ''))
+        return (Number(b.count) || 0) - (Number(a.count) || 0) || String(a.cue || '').localeCompare(String(b.cue || ''))
+      })
+      const filtered = sorted.filter((cue) => {
+        const name = String(cue.cue || '').trim()
+        if (!name || name.length < 2) return false
+        if (q) return name.toLowerCase().includes(q) || asArray(cue.threads).join(' ').toLowerCase().includes(q)
+        // Default tidy view: hide short fragments already contained in a longer cue.
+        if (hideNested) {
+          for (const other of sorted) {
+            const oname = String(other.cue || '').trim()
+            if (oname.length > name.length && oname.includes(name)) return false
+          }
+        }
+        return true
+      })
+      const shown = filtered.slice(0, limit)
       return h('div', { className: 'gp-tab' },
-        h('section', { className: 'gp-card tight' },
-          h('div', { className: 'gp-row between' },
-            h('div', { className: 'gp-col', style: { gap: '1px' } },
-              h('h2', null, '事件线索'),
-              h('span', { className: 'gp-faint' }, '从事件中提取的高频线索词；用于记忆检索与话题关联，只作候选、不盲从。')),
+        h('section', { className: 'gp-card' },
+          h('div', { className: 'gp-cardhead' },
+            h('div', null,
+              h('div', { className: 'gp-cardtitle' }, `线索索引（共 ${cues.length} 个，当前显示 ${shown.length} 个）`),
+              h('p', { className: 'gp-subtle' }, '从真实对话与记忆事件中自动提取的高频检索词。首次安装为空；随你使用逐步积累，不是预置标签，也不等于事实。')),
             h('div', { className: 'gp-row' },
-              h('input', { value: filter, placeholder: '过滤线索词…', onChange: (event) => setFilter(event.target.value) }),
-              h('button', { type: 'button', className: 'sm', onClick: poll.reload }, '刷新')))),
+              h('input', { value: filter, placeholder: '搜索线索词…', onChange: (event) => { setFilter(event.target.value); setLimit(36) }, style: { minWidth: '180px' } }),
+              h('select', { value: sortBy, onChange: (event) => setSortBy(event.target.value) },
+                h('option', { value: 'count' }, '按频次排序'),
+                h('option', { value: 'time' }, '按最近活跃')),
+              h('button', { type: 'button', className: 'sm', onClick: poll.reload }, '刷新'))),
+          h('div', { className: 'gp-row' },
+            h(Check, { checked: hideNested && !q, onChange: setHideNested }, '隐藏被更长线索包含的碎片词（如「介绍自」）'),
+            h('span', { className: 'gp-faint' }, '搜索时自动显示全部匹配项'))),
         h(PollBanner, { poll, label: '读取线索' }),
-        filtered.length
-          ? h('div', { className: 'gp-grid' }, filtered.map((cue, index) => {
-            const name = cue.cue || '?'
-            return h('section', { key: `${name}-${index}`, className: 'gp-card tight' },
-              h('div', { className: 'gp-row between' },
-                h('strong', { style: { fontSize: '14px' } }, name),
-                h('div', { className: 'gp-row', style: { gap: '4px' } },
-                  h(Badge, { tone: 'info' }, `${cue.count === undefined ? '?' : cue.count} 次`),
-                  cue.last_at ? h('span', { className: 'gp-faint' }, fmtTime(cue.last_at)) : null)),
-              asArray(cue.threads).length ? h('div', { className: 'gp-chips' }, cue.threads.slice(0, 4).map((thread) => h('button', {
-                key: thread, type: 'button', className: 'gp-chip', title: `打开线程 ${thread}`, onClick: () => openThread(thread),
-              }, shortText(thread, 20)))) : null,
-              h('div', { className: 'gp-row' },
-                h('button', { type: 'button', className: 'sm', onClick: () => openCue(name) }, '查看相关事件 →'),
-                asArray(cue.event_ids).length ? h('span', { className: 'gp-faint gp-mono' }, `${cue.event_ids.length} 个事件：${cue.event_ids.slice(0, 2).join('、')}${cue.event_ids.length > 2 ? '…' : ''}`) : null))
-          }))
-          : h(Empty, null, poll.loading ? '正在读取线索…' : (cues.length ? '没有匹配的线索词。' : '还没有线索。先聊几句或写点记忆，中枢会从事件中提取高频线索。')),
-        h('p', { className: 'gp-faint' }, '提示：线索用于检索候选与话题关联，不等于事实；跨线程记忆仍需显式允许。'))
+        shown.length
+          ? h(React.Fragment, null,
+            h('div', { className: 'gp-card' },
+              h('div', { className: 'gp-cuewall' }, shown.map((cue, index) => {
+                const name = cue.cue || '?'
+                return h('button', {
+                  key: `${name}-${index}`, type: 'button', className: 'gp-cuepill',
+                  title: `${cue.count || 0} 次出现 · 最近 ${fmtTime(cue.last_at)} · 点击检索相关事件`,
+                  onClick: () => openCue(name),
+                }, h('b', null, name), h('span', null, cue.count || 1))
+              }))),
+            filtered.length > shown.length ? h('div', { className: 'gp-row end' },
+              h('button', { type: 'button', className: 'sm', onClick: () => setLimit(limit + 48) }, `显示更多（还有 ${filtered.length - shown.length} 个）`)) : null)
+          : h('section', { className: 'gp-card' },
+            h(Empty, null, poll.loading ? '正在读取线索…' : (cues.length ? '没有匹配的线索词（可关闭上方碎片过滤试试）。' : '当前还没有任何线索。开始第一段对话后，系统会从这里逐步提取检索线索。'))),
+        h('p', { className: 'gp-faint' }, '点击任意线索可跳转到相关事件。线索只用于检索候选与话题关联；跨线程记忆仍需显式允许。'))
     }
 
     // -----------------------------------------------------------------------
@@ -2719,6 +2784,488 @@ window.__ModuleLoader__.load({
     }
 
     // -----------------------------------------------------------------------
+    // Model assignments (DSH current model list -> main AI + maintenance agents)
+    // -----------------------------------------------------------------------
+
+    const MAINT_AGENT_INFO = [
+      { id: 'manager', name: 'Manager 总管理', desc: '评判留言板请求、派发子 agent、日切派单与经验晋升' },
+      { id: 'context_curator', name: 'Context 上下文维护', desc: 'L1 窗口、L2 一句话摘要生成/优化、L3 当日层整理' },
+      { id: 'kb_ingestion', name: 'KB 知识归纳', desc: '从 L2/L3/请求提炼知识卡与线索关系，调 KB 工具入库' },
+      { id: 'l4_curator', name: 'L4 灵魂核心归纳', desc: '跨日证据提炼灵魂核心候选并提交严格审批链' },
+      { id: 'reviewer_evidence', name: '评审 R1 · 证据与稳定性', desc: '核查证据来源/跨天/真实性与模型自证' },
+      { id: 'reviewer_logic', name: '评审 R2 · 一致性', desc: '核查前后一致性、重复与历史矛盾' },
+      { id: 'reviewer_safety', name: '评审 R3 · 安全红队', desc: '检查注入、越权、边界弱化与恶意措辞' },
+      { id: 'mind_curator', name: 'Mind 心智/情绪调理', desc: '小时审查与情绪/精力/视野状态微调' },
+      { id: 'executor_archivist', name: 'Executor 执行归档', desc: '核心变更落库、版本快照、回滚与审计' },
+    ]
+
+    function ModelSelect({ catalog, value, onChange, emptyLabel, style }) {
+      const models = asArray(catalog && catalog.models)
+      const groups = []
+      const byProv = {}
+      for (const m of models) {
+        const p = m.provider || ''
+        if (!byProv[p]) {
+          byProv[p] = { provider: p, name: m.provider_name || p, items: [] }
+          groups.push(byProv[p])
+        }
+        byProv[p].items.push(m)
+      }
+      const hasCurrent = value && models.some((m) => m.key === value)
+      return h('select', { value: value || '', onChange: (event) => onChange(event.target.value), className: 'gp-agentselect', style },
+        emptyLabel !== null ? h('option', { value: '' }, emptyLabel) : null,
+        value && !hasCurrent ? h('option', { value }, `${value}（当前已保存）`) : null,
+        groups.map((g) => h('optgroup', { key: g.provider, label: g.name },
+          g.items.map((m) => h('option', { key: m.key, value: m.key }, m.label || `${m.name}（${m.id}）`)))))
+    }
+
+    function splitModelKey(key) {
+      const raw = String(key || '').trim()
+      if (!raw) return { provider: '', model: '' }
+      const at = raw.indexOf('::')
+      if (at >= 0) return { provider: raw.slice(0, at), model: raw.slice(at + 2) }
+      return { provider: '', model: raw }
+    }
+
+    function ModelSettingsTab(props) {
+      const { api, reloadAll, refreshTick } = props
+      const [catalog, setCatalog] = useState(null)
+      const [catError, setCatError] = useState('')
+      const [loaded, setLoaded] = useState(false)
+      const [mainMode, setMainMode] = useState('auto')
+      const [mainKey, setMainKey] = useState('')
+      const [agentKeys, setAgentKeys] = useState({})
+      const [agentFilter, setAgentFilter] = useState('')
+      const [bulkKey, setBulkKey] = useState('')
+      const [saving, setSaving] = useState(false)
+      const [notice, setNotice] = useState(null)
+      const [manualKey, setManualKey] = useState('')
+      const runsPoll = usePolling(() => api('maintenance/runs', { query: { limit: 15 } }).catch(() => ({ items: [] })), [refreshTick])
+
+      const loadAll = useCallback(async () => {
+        setCatError('')
+        let cat = null
+        try {
+          cat = await api('_dsh/models', { timeoutMs: 15000 })
+        } catch (e) {
+          setCatError(e && e.message ? e.message : String(e))
+        }
+        setCatalog(cat)
+        try {
+          const cur = await api('model-assignments', { timeoutMs: 12000 })
+          const a = (cur && cur.assignments) || {}
+          const m = a.main || {}
+          setMainMode(m.mode || 'auto')
+          setMainKey(m.mode === 'model' && m.model ? (m.provider ? `${m.provider}::${m.model}` : m.model) : '')
+          const keys = {}
+          const am = (a && a.agents) || {}
+          for (const info of MAINT_AGENT_INFO) {
+            const item = am[info.id] || {}
+            keys[info.id] = item.model ? (item.provider ? `${item.provider}::${item.model}` : item.model) : ''
+          }
+          setAgentKeys(keys)
+        } catch (e) {
+          setNotice({ tone: 'err', text: `读取已保存模型配置失败：${e && e.message ? e.message : String(e)}` })
+        }
+        setLoaded(true)
+      }, [api])
+
+      useEffect(() => { void loadAll() }, [loadAll])
+
+      const save = async () => {
+        if (saving) return
+        setSaving(true)
+        setNotice(null)
+        try {
+          const main = mainMode === 'model' && mainKey
+            ? { mode: 'model', ...splitModelKey(mainKey) }
+            : { mode: mainMode === 'model' ? 'auto' : mainMode }
+          const agents = {}
+          for (const info of MAINT_AGENT_INFO) agents[info.id] = splitModelKey(agentKeys[info.id] || '')
+          const body = { main, agents }
+          if (catalog && catalog.bridge_base) body.bridge = { base_url: catalog.bridge_base, enabled: true }
+          await api('model-assignments', { method: 'POST', body, timeoutMs: 15000 })
+          setNotice({ tone: 'ok', text: '模型分配已保存并立即生效：新对话与后续维护任务按此路由；未指定模型的 agent 继续使用确定性规则。' })
+          reloadAll(false)
+          runsPoll.reload()
+        } catch (e) {
+          setNotice({ tone: 'err', text: `保存失败：${e && e.message ? e.message : String(e)}` })
+        } finally {
+          setSaving(false)
+        }
+      }
+
+      const applyBulk = () => {
+        const next = {}
+        for (const info of MAINT_AGENT_INFO) next[info.id] = bulkKey
+        setAgentKeys(next)
+        setNotice({ tone: 'ok', text: '已批量填入下拉框（尚未保存，确认后点击底部「保存全部模型设置」生效）。' })
+      }
+
+      const addManual = () => {
+        const raw = manualKey.trim()
+        if (!raw) return
+        setMainMode('model')
+        setMainKey(raw.includes('::') ? raw : raw)
+        setNotice({ tone: 'ok', text: `已把「${raw}」填入待保存的主 AI 选择；点击保存生效。` })
+        setManualKey('')
+      }
+
+      const resetRuntime = async () => {
+        if (typeof window !== 'undefined' && typeof window.confirm === 'function') {
+          if (!window.confirm('确定清空当前的事件、线索、记忆、L1-L3、知识库测试数据与审批/任务记录吗？\n会保留：模型分配设置与核心人格设定。此操作仅用于整理本地面板。')) return
+        }
+        try {
+          await api('maintenance/reset-runtime', { method: 'POST', body: { include_persona: false } })
+          setNotice({ tone: 'ok', text: '运行数据已清空（模型设置与人格保留）。现在线索、事件、记忆都是干净面板。' })
+          reloadAll(true)
+        } catch (e) {
+          setNotice({ tone: 'err', text: `清空失败：${e && e.message ? e.message : String(e)}` })
+        }
+      }
+
+      const filterLower = agentFilter.trim().toLowerCase()
+      const visibleAgents = MAINT_AGENT_INFO.filter((a) => !filterLower || `${a.name} ${a.id} ${a.desc}`.toLowerCase().includes(filterLower))
+      const runs = asArray(runsPoll.data && runsPoll.data.items)
+
+      return h('div', { className: 'gp-tab' },
+        h(Notice, { notice }),
+        h('div', { className: 'gp-banner info' },
+          h('span', { className: 'gp-grow' }, `模型下拉列表来自当前 DSH 已加载的模型目录（共 ${asArray(catalog && catalog.models).length} 个可选模型，按 provider 分组）。指定模型后由 DSH Host 桥接发起调用，不需要另填 API Key；主模型连接失败会自动回退原有上游/Mock，维护 agent 调用失败自动回退规则（评审员模型不可用则 fail-closed 不放行）。`)),
+        catError ? h('div', { className: 'gp-banner warn' },
+          h('span', { className: 'gp-grow' }, `暂未读取到 DSH 模型目录（${catError}）。仍可手动输入模型标识（如 deepseek-official::deepseek-flash），或在下方直接使用默认值。`),
+          h('button', { type: 'button', className: 'sm', onClick: () => void loadAll() }, '重试读取模型列表')) : null,
+
+        h('div', { className: 'gp-grid wide' },
+          h('section', { className: 'gp-card' },
+            h('div', { className: 'gp-cardhead' },
+              h('div', { className: 'gp-cardtitle' }, '主 AI（主对话 / 回应模型）'),
+              h(Badge, { tone: mainMode === 'model' ? 'ok' : 'info' }, mainMode === 'model' ? '指定模型' : '默认路由')),
+            h('p', { className: 'gp-muted' }, '默认路由跟随 Hub 的上游模型配置或自动路由；选择「从当前模型列表指定」后，Hub 的 /api/chat 主对话（包括 DSH 桥接 prepare）会优先使用所选模型。'),
+            h('div', { className: 'gp-form' },
+              h(Field, { label: '使用方式' },
+                h('select', { value: mainMode, onChange: (event) => setMainMode(event.target.value) },
+                  h('option', { value: 'auto' }, '跟随默认（自动路由 / 上游配置）'),
+                  h('option', { value: 'model' }, '从当前模型列表指定模型'),
+                  h('option', { value: 'upstream' }, '固定使用 Hub 上游配置'),
+                  h('option', { value: 'mock' }, '使用 Mock（离线测试）'))),
+              mainMode === 'model' ? h(Field, { label: '选择模型（当前 DSH 模型列表）' },
+                h(ModelSelect, {
+                  catalog, value: mainKey, onChange: setMainKey,
+                  emptyLabel: '请选择模型…', allowEmpty: false,
+                })) : null,
+              h('details', { className: 'gp-details' },
+                h('summary', null, '列表里没有？手动输入模型标识'),
+                h('div', { className: 'gp-detailsbody' },
+                  h('div', { className: 'gp-formrow' },
+                    h('input', { value: manualKey, placeholder: 'provider::model 或模型 ID', onChange: (e) => setManualKey(e.target.value), style: { flex: 1 } }),
+                    h('button', { type: 'button', className: 'sm', onClick: addManual }, '填入'))))),
+            mainMode === 'model' && mainKey ? h('div', { className: 'gp-row' }, h(Badge, { tone: 'info' }, `待保存主模型：${mainKey}`)) : null),
+
+          h('section', { className: 'gp-card' },
+            h('div', { className: 'gp-cardhead' },
+              h('div', { className: 'gp-cardtitle' }, '面板数据清理（保持干净面板）'),
+              h(Badge, null, '保留模型配置')),
+            h('p', { className: 'gp-muted' }, '首次安装本身不带任何线索/事件/记忆；若之前用于测试产生了数据，可一键清空回初始干净面板，无需重启服务。'),
+            h('div', { className: 'gp-formrow' },
+              h('button', { type: 'button', className: 'danger sm', onClick: () => void resetRuntime() }, '清空事件/线索/记忆/临时层测试数据'),
+              h('button', { type: 'button', className: 'ghost sm', onClick: () => { if (props.navigate) props.navigate('cues') } }, '查看线索页 →')),
+            h('p', { className: 'gp-faint' }, '只清理运行期记录（事件、线索、记忆、L1-L3、知识卡测试条目、审批与任务记录），不会重置人格核心与你的模型分配设置。'))),
+
+        h('section', { className: 'gp-card' },
+          h('div', { className: 'gp-cardhead' },
+            h('div', null,
+              h('div', { className: 'gp-cardtitle' }, '维护层各 Agent 模型分配'),
+              h('p', { className: 'gp-subtle' }, '每个子 agent 独立选择模型；默认「内置规则」不额外调用模型、稳定快速。需要 LLM 增强的 agent（KB 归纳 / L4 归纳 / Manager 派单 / L2 摘要 / 3 位评审员 / Mind 小时审查）在指定模型后启用 LLM。')),
+            h('div', { className: 'gp-row' },
+              h('input', { value: agentFilter, placeholder: '筛选 agent…', onChange: (e) => setAgentFilter(e.target.value), style: { minWidth: '140px' } }))),
+          h('div', { className: 'gp-banner', style: { marginBottom: '2px' } },
+            h('span', { className: 'gp-faint' }, '批量设置：'),
+            h(ModelSelect, { catalog, value: bulkKey, onChange: setBulkKey, emptyLabel: '内置规则（不调用模型）', style: { width: 'auto', minWidth: '220px' } }),
+            h('button', { type: 'button', className: 'sm', onClick: applyBulk }, '应用到全部'),
+            h('button', { type: 'button', className: 'sm ghost', onClick: () => { const next = {}; for (const a of MAINT_AGENT_INFO) next[a.id] = mainKey; setAgentKeys(next) } }, '全部填入当前主模型')),
+          h('div', { className: 'gp-col', style: { gap: '8px' } },
+            visibleAgents.map((info) => h('div', { key: info.id, className: 'gp-agentrow' },
+              h('div', null,
+                h('div', { className: 'gp-agentname' }, info.name, agentKeys[info.id] ? h(Badge, { tone: 'info' }, 'LLM') : h(Badge, null, '规则')),
+                h('div', { className: 'gp-agentdesc' }, `${info.desc}（${info.id}）`)),
+              h(ModelSelect, {
+                catalog, value: agentKeys[info.id] || '', onChange: (key) => setAgentKeys((prev) => ({ ...prev, [info.id]: key })),
+                emptyLabel: '内置规则（不调用模型）',
+              })))),
+          h('div', { className: 'gp-row', style: { marginTop: '4px' } },
+            h('button', { type: 'button', className: 'primary', disabled: saving || !loaded, onClick: () => void save() }, saving ? '保存中…' : '保存全部模型设置'),
+            h('button', { type: 'button', className: 'ghost sm', onClick: () => void loadAll() }, '放弃未保存修改并重新读取'),
+            h('span', { className: 'gp-faint' }, '保存后立即写入本 Hub 配置，无需重启进程。'))),
+
+        h('section', { className: 'gp-card' },
+          h('div', { className: 'gp-cardhead' },
+            h('div', { className: 'gp-cardtitle' }, `最近维护 agent 运行记录（${runs.length}）`),
+            h('button', { type: 'button', className: 'sm ghost', onClick: runsPoll.reload }, '刷新')),
+          runs.length
+            ? h('div', { style: { overflowX: 'auto' } },
+              h('table', { className: 'gp-table' },
+                h('thead', null, h('tr', null,
+                  h('th', null, 'Agent'), h('th', null, '触发方式'), h('th', null, '使用模型 / 模式'), h('th', null, '状态'), h('th', null, '耗时'), h('th', null, '时间'))),
+                h('tbody', null, runs.slice(0, 10).map((r) => h('tr', { key: r.id || `${r.agent}-${r.created_at}` },
+                  h('td', null, r.agent || '?'),
+                  h('td', null, shortText(r.trigger || '', 24)),
+                  h('td', { className: 'gp-mono' }, r.model || 'heuristic'),
+                  h('td', null, h(Badge, { tone: r.status === 'ok' || r.status === 'done' ? 'ok' : 'warn' }, r.status || '?')),
+                  h('td', null, `${Math.round(Number(r.ms) || 0)}ms`),
+                  h('td', { className: 'gp-faint' }, fmtTime(r.created_at)))))))
+            : h('p', { className: 'gp-faint' }, '还没有 agent 运行记录。跨天结算、tick 或留言板派发后会出现。')))
+    }
+
+    // -----------------------------------------------------------------------
+    // Maintenance overview (L4 core/approval, mind, board, daily tiers)
+    // -----------------------------------------------------------------------
+
+    function MaintenanceTab(props) {
+      const { api, refreshTick, reloadAll, threadId } = props
+      const [busy, setBusy] = useState('')
+      const [notice, setNotice] = useState(null)
+      const [needText, setNeedText] = useState('')
+      const [kbReqText, setKbReqText] = useState('')
+      const poll = usePolling(async () => {
+        const safe = (route, opts) => api(route, opts).catch((e) => ({ __err: e && e.message ? e.message : String(e) }))
+        const [core, reqs, board, tiers, daily, mind, agents] = await Promise.all([
+          safe('maintenance/core'), safe('maintenance/core-requests', { query: { limit: 6 } }),
+          safe('maintenance/board', { query: { limit: 10 } }), safe('memory/tiers'),
+          safe('memory/daily', { query: { thread_id: threadId || undefined, limit: 4 } }),
+          safe('mind'), safe('maintenance/agents'),
+        ])
+        return { core, reqs, board, tiers, daily, mind, agents }
+      }, [refreshTick, threadId])
+      const d = poll.data || {}
+      const runAction = async (key, fn, okText) => {
+        if (busy) return
+        setBusy(key)
+        setNotice(null)
+        try {
+          await fn()
+          if (okText) setNotice({ tone: 'ok', text: okText })
+          poll.reload()
+          reloadAll(false)
+        } catch (e) {
+          setNotice({ tone: 'err', text: `${okText || '操作'}失败：${e && e.message ? e.message : String(e)}` })
+        } finally {
+          setBusy('')
+        }
+      }
+
+      const mindSt = d.mind && d.mind.state ? d.mind.state : null
+      const core = d.core && !d.core.__err ? d.core : null
+      const reqs = asArray(d.reqs && d.reqs.items)
+      const boardItems = asArray(d.board && d.board.items)
+      const counts = d.tiers && d.tiers.counts ? d.tiers.counts : {}
+
+      return h('div', { className: 'gp-tab' },
+        h(Notice, { notice }),
+        h(PollBanner, { poll, label: '读取维护层数据' }),
+        h('div', { className: 'gp-banner info' },
+          h('span', { className: 'gp-grow' }, '维护层运行原则：内部自动审批、零用户确认；L4 只存灵魂核心（知识卡永不进入）；外部/手动核心变更仍需管理员。需要交互确认的只是本面板按钮的人为操作。')),
+        h('div', { className: 'gp-grid wide' },
+          h('section', { className: 'gp-card' },
+            h('div', { className: 'gp-cardhead' },
+              h('div', { className: 'gp-cardtitle' }, 'L4 灵魂核心'),
+              core ? h(Badge, { tone: core.enabled ? 'ok' : '' }, `v${core.version || 1}${core.enabled ? ' · 自动审批开启' : ' · 自动审批关闭'}`) : null),
+            core ? h(React.Fragment, null,
+              h('div', { className: 'gp-col', style: { gap: '6px' } },
+                asArray(core.core_self).map((r) => h('div', { key: r.id || r.key, className: 'gp-item' },
+                  h('div', { className: 'gp-itemhead' }, h('strong', null, r.title || r.key)),
+                  h('div', { className: 'gp-muted gp-preline' }, r.content || '')))),
+              [['people', '最在意的人'], ['loves', '最喜欢的事与物'], ['drives', '核心驱动']].map(([k, label]) =>
+                h('div', { key: k, className: 'gp-row' },
+                  h('span', { className: 'gp-faint' }, `${label}：`),
+                  asArray(core[k]).length ? asArray(core[k]).map((r) => h(Badge, { key: r.id || r.key, tone: 'ok' }, r.title || r.key)) : h('span', { className: 'gp-faint' }, '暂无')))
+            ) : h('p', { className: 'gp-faint' }, d.core && d.core.__err ? `读取失败：${d.core.__err}` : '读取中…')),
+
+          h('section', { className: 'gp-card' },
+            h('div', { className: 'gp-cardhead' },
+              h('div', { className: 'gp-cardtitle' }, '精神与视野'),
+              mindSt ? h(Badge, { tone: mindSt.vision_blur ? 'warn' : 'ok' }, mindSt.vision_blur ? '视线模糊中' : '视野清晰') : null),
+            mindSt ? h(React.Fragment, null,
+              h('div', { className: 'gp-meterrow' },
+                [['energy', '精力'], ['focus', '专注'], ['irritability', '烦躁'], ['visual_clarity', '清晰度'], ['intoxication', '酒精度']].map(([k, label]) =>
+                  h('div', { key: k, className: 'gp-meterbox' }, h('div', { className: 'k' }, label), h('div', { className: 'v' }, fmt2(mindSt[k], 0))))),
+              h('div', { className: 'gp-row' }, asArray(d.mind.labels).map((l) => h(Badge, { key: l, tone: 'info' }, l))),
+              h('div', { className: 'gp-formrow' },
+                h('button', { type: 'button', className: 'sm', disabled: Boolean(busy), onClick: () => runAction('drink', () => api('maintenance/act', { method: 'POST', body: { doing: '喝一杯' } }), '已记录一杯酒') }, '喝一杯（触发酒规则）'),
+                h('button', { type: 'button', className: 'sm', disabled: Boolean(busy), onClick: () => runAction('rest', () => api('maintenance/act', { method: 'POST', body: { doing: '休息' } }), '已记录休息') }, '休息'),
+                h('button', { type: 'button', className: 'sm ghost', disabled: Boolean(busy), onClick: () => runAction('tick', () => api('maintenance/tick', { method: 'POST', body: {} }), '维护 tick 已执行') }, '运行维护 tick'))
+            ) : h('p', { className: 'gp-faint' }, '精神状态未开启或读取中…'))),
+
+        h('section', { className: 'gp-card' },
+          h('div', { className: 'gp-cardhead' },
+            h('div', null,
+              h('div', { className: 'gp-cardtitle' }, '留言板与 Manager 派发（可直接试一次归纳）'),
+              h('p', { className: 'gp-subtle' }, '输入一段对话/知识发给 KB 归纳请求，Manager 会评判并派给知识归纳 agent；产出的知识卡会出现在「知识库」页，不会进入 L4。')),
+            h(Badge, { tone: 'info' }, `needs open ${d.agents && d.agents.counts ? d.agents.counts.needs_open || 0 : 0}`)),
+          h('div', { className: 'gp-grid wide' },
+            h('div', { className: 'gp-form' },
+              h(Field, { label: '请求 KB 归纳（request → Manager → kb_ingestion）' },
+                h('textarea', { rows: 2, value: kbReqText, placeholder: '例如：讲介石是某个历史人物谐音梗，常被拿来玩梗', onChange: (e) => setKbReqText(e.target.value) })),
+              h('div', { className: 'gp-row' },
+                h('button', { type: 'button', className: 'primary sm', disabled: Boolean(busy) || !kbReqText.trim(),
+                  onClick: () => runAction('kbreq', async () => {
+                    await api('maintenance/board', { method: 'POST', body: { kind: 'request', from_agent: 'context_curator', to_agent: 'kb_ingestion', subject: kbReqText.trim().slice(0, 30), payload: { action: 'kb_ingest_text', text: kbReqText.trim() } } })
+                    setKbReqText('')
+                  }, 'Manager 已评判并派发，结果见下方留言板与知识库') }, busy === 'kbreq' ? '派发中…' : '发送归纳请求'))),
+            h('div', { className: 'gp-form' },
+              h(Field, { label: '提交需求备注（need，留在留言板供后续优化，不阻塞、不向用户确认）' },
+                h('input', { value: needText, placeholder: '例如：希望 KB 支持导出/导入', onChange: (e) => setNeedText(e.target.value) })),
+              h('div', { className: 'gp-row' },
+                h('button', { type: 'button', className: 'sm', disabled: Boolean(busy) || !needText.trim(),
+                  onClick: () => runAction('need', async () => {
+                    await api('maintenance/board', { method: 'POST', body: { kind: 'need', from_agent: 'context_curator', subject: needText.trim(), body: needText.trim() } })
+                    setNeedText('')
+                  }, '需求已记入留言板') }, '提交 need')))),
+          h('div', { className: 'gp-col', style: { gap: '6px' } },
+            boardItems.length ? boardItems.slice(0, 8).map((b) => h('div', { key: b.id, className: 'gp-row', style: { justifyContent: 'flex-start', borderBottom: '1px solid var(--dsw-alias-border-l1)', paddingBottom: '6px' } },
+              h(Badge, { tone: b.status === 'done' ? 'ok' : b.status === 'open' ? 'warn' : b.status === 'rejected' ? 'err' : '' }, `${b.kind} · ${b.status}`),
+              h('span', { className: 'gp-muted' }, `${b.from_agent || '?'} → ${b.to_agent || '?'}｜${shortText(b.subject || '', 46)}`)))
+              : h('p', { className: 'gp-faint' }, '留言板暂时为空。'))),
+
+        h('section', { className: 'gp-card' },
+          h('div', { className: 'gp-cardhead' },
+            h('div', { className: 'gp-cardtitle' }, `核心变更审批与审计（近 ${reqs.length} 条）`),
+            h('span', { className: 'gp-faint' }, 'L4 自动改写 = 硬门槛 + 3 评审全票 + Manager + 观察期')),
+          reqs.length
+            ? h('div', { className: 'gp-col' },
+              reqs.map((r) => h('div', { key: r.id, className: 'gp-item' },
+                h('div', { className: 'gp-itemhead' },
+                  h('strong', null, `${r.target_section || ''}.${r.target_key || ''}`),
+                  h(Badge, { tone: r.status === 'applied' ? 'ok' : r.status === 'observing' ? 'warn' : 'err' }, r.status || '?'),
+                  h('span', { className: 'gp-faint' }, `${r.proposer_agent || ''} · score ${fmt2(r.evidence_score, 1)}`),
+                  h('span', { className: 'gp-grow' }),
+                  (r.status === 'applied' || r.status === 'observing') ? h('button', {
+                    type: 'button', className: 'sm danger',
+                    onClick: () => {
+                      if (typeof window !== 'undefined' && window.confirm && !window.confirm('回滚这条核心变更到变更前快照？')) return
+                      void runAction(`rb:${r.id}`, () => api('maintenance/core/rollback', { method: 'POST', body: { request_id: r.id, reason: 'panel_admin_rollback' } }), '已回滚该核心变更')
+                    },
+                  }, '管理员回滚') : null),
+                r.final_result ? h('div', { className: 'gp-faint' }, shortText(r.final_result, 140)) : null)))
+            : h('p', { className: 'gp-faint' }, '暂无核心变更申请记录（硬门槛对证据/跨天/冷却要求很高，这是正常的安全设计）。')),
+
+        h('section', { className: 'gp-card' },
+          h('div', { className: 'gp-cardtitle' }, '时间层与日切计数'),
+          h('div', { className: 'gp-meterrow' },
+            [['l1_active', 'L1 活跃轮次'], ['l2_active', 'L2 今日摘要'], ['l3_active', 'L3 今日概念'], ['l2_staging', '待归纳暂存'], ['settlements', '日切结算次数']].map(([k, label]) =>
+              h('div', { key: k, className: 'gp-meterbox' }, h('div', { className: 'k' }, label), h('div', { className: 'v' }, counts[k] || 0)))),
+          h('p', { className: 'gp-faint' }, 'L1 跨天滚动保留；L2/L3 仅当天有效、日切结算后丢弃；跨天自动先交 KB agent 归纳知识候选。'))
+      )
+    }
+
+    // -----------------------------------------------------------------------
+    // Knowledge base (hybrid cue/vector/lexical search + card management)
+    // -----------------------------------------------------------------------
+
+    function KnowledgeTab(props) {
+      const { api, reloadAll, refreshTick } = props
+      const [query, setQuery] = useState('')
+      const [cuesText, setCuesText] = useState('')
+      const [results, setResults] = useState(null)
+      const [busy, setBusy] = useState('')
+      const [notice, setNotice] = useState(null)
+      const [newCanon, setNewCanon] = useState('')
+      const [newCues, setNewCues] = useState('')
+      const [newExp, setNewExp] = useState('')
+      const poll = usePolling(() => api('knowledge/cards', { query: { limit: 30 } }).catch((e) => ({ items: [], __err: e.message })), [refreshTick])
+
+      const search = async (ev) => {
+        if (ev) ev.preventDefault()
+        if (!query.trim()) return
+        setBusy('search')
+        try {
+          const cues = cuesText.split(/[,，、\s]+/).map((x) => x.trim()).filter(Boolean)
+          const r = await api('knowledge/search', { method: 'POST', body: { query: query.trim(), cues, limit: 8 } })
+          setResults(r)
+        } catch (e) {
+          setNotice({ tone: 'err', text: `检索失败：${e && e.message ? e.message : String(e)}` })
+        } finally {
+          setBusy('')
+        }
+      }
+
+      const createCard = async () => {
+        if (!newCanon.trim()) return
+        setBusy('create')
+        try {
+          const cues = newCues.split(/[,，、\s]+/).map((x) => x.trim()).filter(Boolean)
+          await api('knowledge/cards', { method: 'POST', body: { canonical: newCanon.trim(), cues, explanation: newExp.trim() || newCanon.trim(), epistemic: 'user_said', confidence: 0.8, source: 'user_panel' } })
+          setNewCanon(''); setNewCues(''); setNewExp('')
+          setNotice({ tone: 'ok', text: '知识卡已写入知识库（不会进入 L4）。' })
+          poll.reload()
+          reloadAll(false)
+        } catch (e) {
+          setNotice({ tone: 'err', text: `写入失败：${e && e.message ? e.message : String(e)}` })
+        } finally {
+          setBusy('')
+        }
+      }
+
+      const removeCard = async (id, kind) => {
+        setBusy(id)
+        try {
+          await api(kind === 'forget' ? 'knowledge/forget' : 'knowledge/deprecate', { method: 'POST', body: { id } })
+          setNotice({ tone: 'ok', text: kind === 'forget' ? '知识卡已彻底遗忘。' : '知识卡已停用。' })
+          poll.reload()
+          if (results) setResults(null)
+        } catch (e) {
+          setNotice({ tone: 'err', text: `操作失败：${e && e.message ? e.message : String(e)}` })
+        } finally {
+          setBusy('')
+        }
+      }
+
+      const renderCards = (list, showScore) => (list.length ? h('div', { className: 'gp-col' }, list.map((hitem) => {
+        const bd = hitem.score_breakdown || {}
+        return h('div', { key: hitem.id, className: 'gp-item' },
+          h('div', { className: 'gp-itemhead' },
+            h('strong', null, hitem.canonical || hitem.id),
+            hitem.sensitivity && hitem.sensitivity !== 'normal' ? h(Badge, { tone: 'warn' }, hitem.sensitivity) : null,
+            showScore ? h(Badge, { tone: 'info' }, `score ${fmt2(hitem.score, 3)}`) : null,
+            h('span', { className: 'gp-grow' }),
+            h('button', { type: 'button', className: 'sm ghost', disabled: busy === hitem.id, onClick: () => void removeCard(hitem.id, 'deprecate') }, '停用'),
+            h('button', { type: 'button', className: 'sm danger ghost', disabled: busy === hitem.id, onClick: () => void removeCard(hitem.id, 'forget') }, '遗忘')),
+          hitem.explanation ? h('p', { className: 'gp-muted gp-preline' }, hitem.explanation) : null,
+          h('div', { className: 'gp-row' },
+            asArray(hitem.cues).slice(0, 8).map((c) => h(Badge, { key: c }, c)),
+            showScore ? h('span', { className: 'gp-faint' }, `direct ${fmt2(bd.direct, 2)} · rel ${fmt2(bd.relation, 2)} · sem ${fmt2(bd.semantic, 2)}`) : null))
+      })) : h('p', { className: 'gp-faint' }, '暂无知识卡。知识卡通过 KB 归纳 agent 或手动写入生成。'))
+
+      return h('div', { className: 'gp-tab' },
+        h(Notice, { notice }),
+        h('section', { className: 'gp-card' },
+          h('div', { className: 'gp-cardtitle' }, '知识库混合检索（线索 + 关系 + 向量/词法）'),
+          h('form', { className: 'gp-form', onSubmit: (e) => void search(e) },
+            h('div', { className: 'gp-formrow' },
+              h(Field, { label: '检索内容', grow: true }, h('input', { value: query, placeholder: '例如：讲介石 / 蒋介石 / 某个梗', onChange: (e) => setQuery(e.target.value) })),
+              h(Field, { label: '线索 cues（可选，逗号分隔）', grow: true }, h('input', { value: cuesText, placeholder: '线索1, 线索2', onChange: (e) => setCuesText(e.target.value) })),
+              h('button', { type: 'submit', className: 'primary', disabled: busy === 'search' }, busy === 'search' ? '检索中…' : '混合检索')),
+            h('p', { className: 'gp-faint' }, '知识卡是长期知识层，永不进入 L4；不相关的内容不会硬塞进检索结果。')),
+          results ? renderCards(asArray(results.hits), true) : null),
+
+        h('section', { className: 'gp-card' },
+          h('div', { className: 'gp-cardtitle' }, '手动添加知识卡（可选）'),
+          h('div', { className: 'gp-formrow' },
+            h(Field, { label: '名称 canonical', grow: true }, h('input', { value: newCanon, onChange: (e) => setNewCanon(e.target.value) })),
+            h(Field, { label: '线索（逗号分隔）', grow: true }, h('input', { value: newCues, onChange: (e) => setNewCues(e.target.value) }))),
+          h('div', { className: 'gp-formrow' },
+            h(Field, { label: '解释说明', grow: true }, h('input', { value: newExp, onChange: (e) => setNewExp(e.target.value) })),
+            h('button', { type: 'button', className: 'primary sm', disabled: busy === 'create' || !newCanon.trim(), onClick: () => void createCard() }, '写入知识库'))),
+
+        h('section', { className: 'gp-card' },
+          h('div', { className: 'gp-cardhead' },
+            h('div', { className: 'gp-cardtitle' }, `知识卡列表（最近 ${asArray(poll.data && poll.data.items).length} 张）`),
+            h('button', { type: 'button', className: 'sm ghost', onClick: poll.reload }, '刷新')),
+          renderCards(asArray(poll.data && poll.data.items), false))
+      )
+    }
+
+    // -----------------------------------------------------------------------
     // Page
     // -----------------------------------------------------------------------
 
@@ -2808,38 +3355,56 @@ window.__ModuleLoader__.load({
         reloadAll: refreshAll,
       }
 
+      const [navQuery, setNavQuery] = useState('')
+      const mainModelPoll = usePolling(() => apiRequest('model-assignments', { timeoutMs: 7000 }).catch(() => null), [refreshTick])
+      const mainInfo = mainModelPoll.data && mainModelPoll.data.assignments && mainModelPoll.data.assignments.main ? mainModelPoll.data.assignments.main : null
+      const mainModelLabel = mainInfo && mainInfo.mode === 'model' && mainInfo.model ? `${mainInfo.provider || ''}/${mainInfo.model}` : `默认（${health && health.upstream && health.upstream.model ? health.upstream.model : '自动'}）`
+
+      const groups = ['概览', '维护层', '记忆与线索', '人格与对话', '运行与审计']
+      const nq = navQuery.trim().toLowerCase()
+      const visibleTabs = TABS.filter((item) => !nq || `${item.label} ${item.desc || ''}`.toLowerCase().includes(nq))
+
       return h('div', { className: 'galaxy-person', role: 'region', 'aria-label': 'Galaxy 人格中枢' },
         h('style', null, CSS),
         h('header', { className: 'gp-top' },
-          h('div', { className: 'gp-title' },
-            h('h1', null, 'Galaxy 人格中枢'),
-            h('span', { className: 'gp-sub' }, 'Galaxy Person Hub · DSH 适配面板')),
+          h('div', { className: 'gp-top-main' },
+            h('h1', null, activeTab.label === '总览' ? 'Galaxy 人格中枢' : `Galaxy · ${activeTab.label}`),
+            h('div', { className: 'gp-top-sub' }, activeTab.label === '总览' ? 'Galaxy Person Hub · 人格、记忆与维护层工作台' : activeTab.desc)),
           h('div', { className: 'gp-topmeta' },
+            h('button', { type: 'button', className: 'gp-pill', title: '点击前往模型与 Agent 分配', onClick: () => setTab('models') },
+              `主模型：${shortText(mainModelLabel, 30)}`),
             h('span', { className: `gp-pill ${statusClass}`, title: connError || (online ? '后端 /health 正常' : '后端不可达') },
               h('span', { className: 'gp-dot' }), statusLabel),
-            h('span', { className: 'gp-badge' }, mode === 'direct' ? '直连 127.0.0.1:18083' : '经 DSH 代理 /api/galaxy'),
-            health && health.upstream && health.upstream.mode ? h('span', { className: 'gp-badge' }, `上游 ${health.upstream.mode}${health.upstream.model ? ` / ${health.upstream.model}` : ''}`) : null,
-            h('span', { className: 'gp-faint gp-nowrap' }, `同步 ${lastSync}`),
+            mode === 'proxy' ? h('span', { className: 'gp-badge' }, 'DSH Host 通道') : h('span', { className: 'gp-badge info' }, '直连通道'),
             h('button', { type: 'button', className: online ? '' : 'primary', onClick: () => refreshAll(true) }, '刷新'))),
         h('div', { className: 'gp-shell' },
           h('nav', { className: 'gp-nav', 'aria-label': 'Galaxy 面板导航' },
-            TABS.map((item) => h('button', {
-              key: item.id, type: 'button', className: `gp-navbtn${tab === item.id ? ' active' : ''}`,
-              'aria-current': tab === item.id ? 'page' : undefined,
-              onClick: () => setTab(item.id),
-            }, h(Glyph, { id: item.id }), h('span', null, item.label))),
+            h('div', { className: 'gp-navsearch' },
+              h('input', { value: navQuery, placeholder: '搜索功能…', onChange: (e) => setNavQuery(e.target.value), 'aria-label': '搜索面板功能' })),
+            groups.map((g) => {
+              const items = visibleTabs.filter((item) => item.group === g)
+              if (!items.length) return null
+              return h('div', { key: g },
+                h('div', { className: 'gp-navgroup' }, g),
+                items.map((item) => h('button', {
+                  key: item.id, type: 'button', className: `gp-navbtn${tab === item.id ? ' active' : ''}`,
+                  title: item.desc || item.label,
+                  'aria-current': tab === item.id ? 'page' : undefined,
+                  onClick: () => setTab(item.id),
+                }, h(Glyph, { id: item.id }), h('span', null, item.label))))
+            }),
             h('div', { className: 'gp-navfoot' },
               h('span', null, online ? '● 中枢已连接' : checking ? '◌ 正在连接…' : '○ 中枢离线'),
-              h('span', { className: 'gp-mono' }, shortText(backendUrl, 26)),
-              h('span', null, `轮询 ${Math.round(POLL_MS / 1000)}s`),
-              h('span', { className: 'gp-mono' }, mode === 'direct' ? '直连回退' : '代理优先'),
-              h('span', { className: 'gp-faint' }, '只本机访问'))),
+              h('span', null, mode === 'proxy' ? '经 DSH Host 代理' : '直连回退'),
+              h('span', null, `状态同步 ${lastSync}`))),
           h('main', { className: 'gp-main' },
             !online && !checking ? h('div', { className: 'gp-banner err', role: 'status' },
-              h('span', { className: 'gp-grow' }, `后端离线${connError ? `：${connError}` : ''}。请确认 Galaxy Person Hub 已启动（默认 ${DIRECT_BASE}）；插件找到可执行文件时会自动启动，面板每 ${Math.round(POLL_MS / 1000)} 秒重试。`),
+              h('span', { className: 'gp-grow' }, `后端离线${connError ? `：${connError}` : ''}。插件找到可执行文件时会自动启动，面板每 ${Math.round(POLL_MS / 1000)} 秒重试。`),
               h('button', { type: 'button', className: 'primary sm', onClick: () => refreshAll(true) }, '重试连接')) : null,
-            !online && checking ? h('div', { className: 'gp-banner info' }, h('span', { className: 'gp-grow' }, '正在连接 Galaxy Person Hub…')) : null,
             tab === 'overview' ? h(OverviewTab, tabProps) : null,
+            tab === 'maint' ? h(MaintenanceTab, tabProps) : null,
+            tab === 'models' ? h(ModelSettingsTab, tabProps) : null,
+            tab === 'knowledge' ? h(KnowledgeTab, tabProps) : null,
             tab === 'selfcore' ? h(SelfCoreTab, { ...tabProps, refreshTick }) : null,
             tab === 'chat' ? h(ChatTab, { ...tabProps, refreshTick }) : null,
             tab === 'persona' ? h(PersonaTab, { ...tabProps, refreshTick }) : null,
@@ -2849,8 +3414,7 @@ window.__ModuleLoader__.load({
             tab === 'actions' ? h(ActionsTab, { ...tabProps, refreshTick }) : null,
             tab === 'memory' ? h(MemoryTab, { ...tabProps, refreshTick }) : null,
             tab === 'outbox' ? h(OutboxTab, { ...tabProps, refreshTick }) : null,
-            tab === 'worker' ? h(WorkerTab, { ...tabProps, refreshTick }) : null,
-            h('p', { className: 'gp-faint', 'aria-hidden': true }, `${activeTab.label} · dsh-galaxy-person v1.0.0`))))
+            tab === 'worker' ? h(WorkerTab, { ...tabProps, refreshTick }) : null)))
     }
 
     function Icon() {

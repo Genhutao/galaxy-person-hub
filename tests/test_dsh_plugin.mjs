@@ -3090,6 +3090,73 @@ test('GALAXY_PERSON_BACKEND and GALAXY_PLUGIN_API_KEY override the row config', 
   })()
 })
 
+test('DSH Host LLM bridge exposes current model list and OpenAI-compatible chat completions', async () => {
+  backend.requests.length = 0
+  const { mock, dispose } = applyPlugin()
+  const route = mock.routes.find((item) => item.path === '/api/galaxy')
+  assert.ok(route, 'galaxy proxy route registered')
+  const prepCalls = []
+  const fakeLlm = {
+    listProviders() {
+      return [{ id: 'deepseek-official', name: 'DeepSeek 官方' }, { id: 'local-lab', name: '本地实验室' }]
+    },
+    async listModels(provider) {
+      if (provider === 'deepseek-official') {
+        return [
+          { provider, id: 'deepseek-flash', name: 'DeepSeek-V4.1-Flash' },
+          { provider, id: 'deepseek-chat', name: 'DeepSeek 对话' },
+        ]
+      }
+      return [{ provider, id: 'qwen-local', name: '本地 Qwen' }]
+    },
+    async prepareCall(config) {
+      prepCalls.push(config)
+      return {
+        config: { ...config },
+        stream: async function* (opts) {
+          assert.ok(Array.isArray(opts.messages) && opts.messages.length >= 1)
+          yield { type: 'block-start', index: 0, blockType: 'text' }
+          yield { type: 'text-delta', index: 0, text: '{"verdict":"approve"}' }
+          yield { type: 'block-end', index: 0, block: { type: 'text', text: '{"verdict":"approve"}' } }
+          yield { type: 'finish', reason: 'stop' }
+        },
+      }
+    },
+  }
+  const origGet = typeof mock.ctx.get === 'function' ? mock.ctx.get.bind(mock.ctx) : null
+  if (origGet) mock.ctx.get = (key) => (key === 'llm' ? fakeLlm : origGet(key))
+  mock.ctx.llm = fakeLlm
+
+  const host = await hostServerFor((req, res) => route.handler(req, res))
+  try {
+    const beforeBackendCount = backend.requests.length
+    let res = await fetch(`${host.url}/api/galaxy/_dsh/models`)
+    assert.equal(res.status, 200)
+    const cat = await res.json()
+    assert.equal(cat.ok, true)
+    assert.equal(cat.models.length, 3, `expected 3 models from two providers: ${JSON.stringify(cat.models)}`)
+    assert.equal(cat.models[0].key, 'deepseek-official::deepseek-flash')
+    assert.ok(String(cat.bridge_base).includes('/api/galaxy/_dsh/v1'))
+    assert.equal(backend.requests.length, beforeBackendCount, 'model catalog must be served by Host, not forwarded to Hub')
+
+    res = await fetch(`${host.url}/api/galaxy/_dsh/v1/chat/completions`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ model: 'local-lab::qwen-local', messages: [{ role: 'system', content: 'sys' }, { role: 'user', content: 'hi' }], max_tokens: 256 }),
+    })
+    const rawOut = await res.text()
+    assert.equal(res.status, 200, `bridge chat failed (${res.status}): ${rawOut}`)
+    const out = JSON.parse(rawOut || '{}')
+    assert.equal(out.choices[0].message.content, '{"verdict":"approve"}')
+    assert.equal(prepCalls[0].provider, 'local-lab')
+    assert.equal(prepCalls[0].model, 'qwen-local')
+    assert.equal(prepCalls[0].maxTokens, 256)
+  } finally {
+    await host.close()
+    dispose()
+  }
+})
+
 // ---------------------------------------------------------------------------
 // 14. client.js: module loader, slots, static safety checks
 // ---------------------------------------------------------------------------

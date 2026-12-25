@@ -35,6 +35,7 @@ add_executable(galaxy_person
   src/persona.cpp
   src/memory.cpp
   src/memory_kb.cpp
+  src/model_bridge.cpp
   src/context_tiers.cpp
   src/day_settlement.cpp
   src/agent_runtime.cpp

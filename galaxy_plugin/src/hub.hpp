@@ -10,6 +10,7 @@
 #include "agent_runtime.hpp"
 #include "l4_core.hpp"
 #include "mind.hpp"
+#include "model_bridge.hpp"
 #include "persona.hpp"
 #include "prompt.hpp"
 #include "providers.hpp"
@@ -44,6 +45,7 @@ struct ChatParams {
     bool allow_cross_thread = false;
     bool allow_roleplay = false;
     std::string provider = "auto";
+    std::string model_route;
     int max_tokens = 0;
     double temperature = -1.0;
     bool include_prompt = false;
@@ -205,6 +207,12 @@ public:
     json mind_hourly(int limit = 50);
     json mind_requests(int limit = 50);
 
+    // Model routing assignments (main AI + maintenance agents) and clean reset
+    json model_assignments();
+    json set_model_assignments(const json& body);
+    json set_model_bridge_config(const json& body);
+    json reset_runtime_data(const json& body);
+
     // context / prompts
     json context(const json& body);
     json prompts(int limit);
@@ -248,6 +256,7 @@ private:
     EventLog events_;
     PersonaStore persona_;
     MemoryStore memory_;
+    ModelBridge models_;
     MemoryKb kb_;
     ContextTiers tiers_;
     L4Gate l4_gate_;

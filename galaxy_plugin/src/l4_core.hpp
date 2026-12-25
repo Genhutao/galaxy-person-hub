@@ -19,8 +19,11 @@ namespace galaxy {
 //     reviewers (unanimous) -> Manager sign-off (cannot overturn rejects) -> atomic
 //     apply -> observation window / audit / auto-or-manual rollback.
 //   - Zero user confirmation at runtime; external/manual HTTP paths stay admin-only.
+class ModelBridge;
+
 class L4Core {
 public:
+    void set_model_bridge(ModelBridge* m) { models_ = m; }
     L4Core(Database& db, const Config& cfg, PersonaStore& persona, EventLog& events,
            ActionLedger& ledger, MemoryKb& kb);
 
@@ -56,6 +59,7 @@ private:
     EventLog& events_;
     ActionLedger& ledger_;
     MemoryKb& kb_;
+    ModelBridge* models_ = nullptr;
 
     struct EvSummary {
         bool ok = false;

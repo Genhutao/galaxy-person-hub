@@ -1,5 +1,7 @@
 #include "hub.hpp"
 
+#include "envtime.hpp"
+
 #include <algorithm>
 #include <chrono>
 #include <fstream>
@@ -42,6 +44,7 @@ PersonHub::PersonHub(Config cfg)
       events_(db_),
       persona_(db_),
       memory_(db_),
+      models_(db_),
       kb_(db_, cfg_),
       tiers_(db_, cfg_, kb_),
       l4_gate_(db_),
@@ -80,6 +83,13 @@ PersonHub::PersonHub(Config cfg)
       worker_(cfg_, db_, local_provider_.get()),
       runtime_(db_, cfg_, kb_, tiers_, events_, ledger_, &l4_core_) {
     cfg_.ensure_dirs();
+    runtime_.set_model_bridge(&models_);
+    l4_core_.set_model_bridge(&models_);
+    mind_.set_model_bridge(&models_);
+    tiers_.set_l2_llm([this](const std::string& sys, const std::string& user) {
+        std::string err;
+        return models_.call_agent("context_curator", sys, user, 120, &err, 18.0);
+    });
 }
 
 json PersonHub::ensure_thread_locked(const std::string& thread_id, const std::string& kind,
@@ -1264,6 +1274,63 @@ json PersonHub::mind_hourly(int limit) {
 json PersonHub::mind_requests(int limit) {
     std::lock_guard<std::recursive_mutex> lock(mu_);
     return mind_.requests(limit);
+}
+
+// ---------------- model assignments + runtime reset ----------------
+json PersonHub::model_assignments() {
+    std::lock_guard<std::recursive_mutex> lock(mu_);
+    return json{{"ok", true}, {"assignments", models_.get()},
+                {"agents", ModelBridge::agent_names()},
+                {"note", "模型列表来自当前 DSH 模型目录（GET /api/galaxy/_dsh/models）。未给某维护 agent 指定模型时该 agent 使用内置确定性规则；指定后通过 DSH Host 桥接调用所选模型，失败自动回退规则（评审失败则 fail-closed 不放行）。"}};
+}
+
+json PersonHub::set_model_assignments(const json& body) {
+    std::lock_guard<std::recursive_mutex> lock(mu_);
+    json out = models_.set(body);
+    return json{{"ok", true}, {"assignments", out}, {"saved", true}};
+}
+
+json PersonHub::set_model_bridge_config(const json& body) {
+    std::lock_guard<std::recursive_mutex> lock(mu_);
+    json out = models_.set_bridge(body);
+    return json{{"ok", true}, {"bridge", out["bridge"]}};
+}
+
+json PersonHub::reset_runtime_data(const json& body) {
+    std::lock_guard<std::recursive_mutex> lock(mu_);
+    bool include_persona = jbool(body, "include_persona", false);
+    std::string err;
+    static const char* tables[] = {
+        "events", "thread_links", "threads", "memory", "l4_gate", "l4_cue_heat", "l4_bindings",
+        "actions", "outbox", "feedback", "prompt_versions", "local_jobs",
+        "mm_knowledge_cards", "mm_cue_entities", "mm_cue_relations", "mm_card_cues",
+        "mm_embeddings", "mm_card_audit", "mm_kb_ingest_jobs",
+        "mm_l1_turns", "mm_l2_summaries", "mm_l3_items", "mm_day_settlements",
+        "mm_l4_core", "mm_l4_versions", "mm_core_change_requests", "mm_core_reviews", "mm_core_approval_audit",
+        "mm_agent_runs", "mm_agent_tasks", "mm_agent_board", "mm_agent_experience", "mm_agent_leases",
+        "mm_mind_history", "mm_hourly_reviews", "mm_mind_requests",
+        "persona_proposals"};
+    try {
+        db_.transaction([&]() {
+            for (const char* t : tables) db_.exec(std::string("DELETE FROM ") + t);
+            db_.exec("DELETE FROM env_kv WHERE key NOT IN ('clock','model_assignments')");
+            db_.exec("UPDATE mm_mind_state SET energy=70,focus=65,irritability=20,visual_clarity=85,intoxication=0,"
+                     "vision_blur=0,reason='reset',hour_bucket='',version=1");
+            if (include_persona) {
+                db_.exec("DELETE FROM persona_history");
+            }
+        });
+    } catch (const std::exception& e) {
+        err = e.what();
+        throw ApiError(500, "reset_failed", err);
+    }
+    EventInput in;
+    in.topic = "runtime_data_reset";
+    in.producer = "user";
+    in.payload = {{"cleared", true}, {"model_assignments_kept", true}, {"include_persona", include_persona}};
+    json ev = events_.append(in);
+    return json{{"ok", true}, {"cleared", true}, {"model_assignments_kept", true},
+                {"event_id", jstr(ev, "id", "")}};
 }
 
 json PersonHub::agents_status() {

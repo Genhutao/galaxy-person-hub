@@ -51,6 +51,7 @@ OUR_TEST_FILES = [
     "test_memory_maintenance_prompt.py",
     "test_ui_memory_maintenance.py",
     "test_l4_auto_curation_and_agent_experience.py",
+    "test_model_assignments.py",
     "test_dsh_plugin.mjs",
 ]
 
@@ -75,7 +76,7 @@ FULL_README = f"""# Galaxy Person Hub · 插件包 {VERSION}
 │  ├─ bin/galaxy_person.exe        随包后端（零配置 autoStart）
 │  ├─ bin/web/index.html           随包独立 UI（DSH 后端 18083 也可直接打开）
 │  └─ README.md / docs/DETAIL.md
-├─ tests/                          回归测试（175 项 pytest + 28 项 DSH mock）
+├─ tests/                          回归测试（176 项 pytest + 29 项 DSH mock）
 └─ docs/                           ACCEPTANCE / CAPABILITY_AUDIT / 架构计划
 ```
 
@@ -94,7 +95,7 @@ galaxy_plugin\\build\\galaxy_person.exe --home .galaxy-person --port 18083
    （或把 `dsh-galaxy-person/` 复制到 DSH 的 profile 可访问位置后安装）。
 2. 启用后打开 DSH 左侧栏「Galaxy 人格」；首次打开面板/调用工具会自动拉起
    `dsh-galaxy-person/bin/galaxy_person.exe`（默认端口 18083，home 为 DSH 工作区 `.galaxy-person`）。
-3. 也可手工验证插件包：`node --test tests/test_dsh_plugin.mjs`（在包根目录执行，28 项 mock 测试）。
+3. 也可手工验证插件包：`node --test tests/test_dsh_plugin.mjs`（在包根目录执行，29 项 mock 测试）。
 
 DSH 插件安装细节、配置项、故障排查见 `INSTALL.md` 与 `dsh-galaxy-person/README.md`。
 
@@ -106,7 +107,7 @@ python -m pytest tests -q --disable-warnings
 node --test tests/test_dsh_plugin.mjs
 ```
 
-预期：selftest 14 组 ALL PASSED；pytest 175 passed；DSH 28 passed。
+预期：selftest 14 组 ALL PASSED；pytest 176 passed；DSH 29 passed。
 （需要 Python 3.10+ / Node 20+；Windows 上 pytest 依赖 `requests`、`playwright` 仅 UI 截图脚本使用，测试不依赖浏览器。）
 
 ## 4. 安全与边界说明
@@ -185,7 +186,7 @@ galaxy_plugin\\build\\galaxy_person.exe --home .galaxy-person --port 18083
 
 ### 3.3 手工验证
 
-- 在包根目录：`node --test tests/test_dsh_plugin.mjs` → 28 passed（mock，不需要真实 DSH/后端）。
+- 在包根目录：`node --test tests/test_dsh_plugin.mjs` → 29 passed（mock，不需要真实 DSH/后端）。
 - 启动后端后 `GET http://127.0.0.1:18083/health`；打开 `http://127.0.0.1:18083/` 可看独立 Web 面板
   （DSH 插件后端也随包携带 `bin/web/index.html`）。
 - DSH 实装后：发一条消息看日志 `pre-step`/`dsh_prepare` 是否落库（`GET /api/events`）。
@@ -202,14 +203,14 @@ galaxy_plugin\\build\\galaxy_person.exe --home .galaxy-person --port 18083
 REM 1) C++ 内置自测（14 组；隔离 .tmp 临时 home）
 galaxy_plugin\\build\\galaxy_person.exe --selftest
 
-REM 2) 插件 HTTP/架构/手机/L4/能力/分层/时间天气待机/程序细节/UI 测试（175 项）
+REM 2) 插件 HTTP/架构/手机/L4/能力/分层/时间天气待机/程序细节/UI 测试（176 项）
 python -m pytest tests -q --disable-warnings
 
 REM 3) DSH mock（28 项）
 node --test tests/test_dsh_plugin.mjs
 ```
 
-预期：`ALL PASSED`；`175 passed`；`28 passed, 0 failed`。
+预期：`ALL PASSED`；`176 passed`；`29 passed, 0 failed`。
 （完整验收记录见 `docs/GALAXY_PLUGIN_ACCEPTANCE.md`；能力边界见 `docs/GALAXY_PLUGIN_CAPABILITY_AUDIT.md`。）
 
 ## 5. 常见问题
@@ -288,7 +289,7 @@ node --test tests/test_dsh_plugin.mjs
 
 - 包内不含 API key、用户数据或 `.galaxy-person`；真实上游模型需在启动后端的环境里配置
   `GALAXY_UPSTREAM_*`（或本机 config.json）。默认 mock 可离线演示/回归。
-- DSH 面板实景视觉依赖 DSH Web 登录态；本包已通过 28 项 mock 测试与真实后端渲染 smoke，
+- DSH 面板实景视觉依赖 DSH Web 登录态；本包已通过 29 项 mock 测试与真实后端渲染 smoke，
   但无法替代你本机 DSH 的主题/布局实景检查。
 - 卸载：DSH 插件管理停用/移除 `dsh-galaxy-person`；数据在 DSH 工作区 `.galaxy-person/`（或配置的
   `home`）；必要时 `taskkill /IM galaxy_person.exe /F`。
@@ -348,7 +349,7 @@ SHA256SUMS.txt            文件校验和
 galaxy_person.exe --selftest
 ```
 
-预期 14 组 ALL PASSED（隔离 `.tmp` 临时 home）。完整 175 项 pytest / 28 项 DSH 测试与源码在完整包
+预期 14 组 ALL PASSED（隔离 `.tmp` 临时 home）。完整 176 项 pytest / 29 项 DSH 测试与源码在完整包
 `galaxy-person-plugin-{VERSION}.zip` 中；本运行时包只含运行所需文件。
 
 ## 安全说明
@@ -597,7 +598,7 @@ def main() -> int:
 
 | 文件 | 用途 | 大小 |
 |---|---|---|
-| `{built[0].name}` | **完整包**：独立 C++ Hub（exe+源码+Web）+ DSH 插件 + 175 项 pytest + 28 项 DSH mock + 文档 | {built[0].stat().st_size / 1048576:.1f} MiB |
+| `{built[0].name}` | **完整包**：独立 C++ Hub（exe+源码+Web）+ DSH 插件 + 176 项 pytest + 29 项 DSH mock + 文档 | {built[0].stat().st_size / 1048576:.1f} MiB |
 | `{built[1].name}` | **DSH 插件包**：`dsh-galaxy-person/`（默认 22 / layered 12 工具+面板+随包后端）+ `API.md` + DSH mock 测试 + INSTALL | {built[1].stat().st_size / 1048576:.1f} MiB |
 | `{built[2].name}` | **独立运行包（Windows x64）**：`galaxy_person.exe` + Web UI + API/文档，无需源码/测试 | {built[2].stat().st_size / 1048576:.1f} MiB |
 

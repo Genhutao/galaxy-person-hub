@@ -1,6 +1,7 @@
 #include "agent_runtime.hpp"
 
 #include "l4_core.hpp"
+#include "model_bridge.hpp"
 #include "memory.hpp"
 
 #include <algorithm>
@@ -210,13 +211,16 @@ void AgentRuntime::finish_task(const std::string& task_id, const std::string& st
 
 std::string AgentRuntime::record_run(const std::string& agent, const std::string& task_id,
                                      const std::string& trigger, const json& input_refs, const json& output,
-                                     const std::string& status, double ms, const std::string& error) {
+                                     const std::string& status, double ms, const std::string& error,
+                                     const std::string& model_used) {
     std::string id = new_id("run");
     std::string now = now_ms_iso();
+    std::string mdl = model_used.empty() ? std::string("heuristic") : model_used;
+    std::string prov = model_used.empty() ? std::string("deterministic") : std::string("dsh_bridge");
     db_.exec("INSERT INTO mm_agent_runs(id,agent,task_id,trigger,input_refs_json,output_json,status,model,provider,"
              "tokens_in,tokens_out,ms,cost_est,error,fallback_used,created_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
              json::array({id, agent, task_id.empty() ? json(nullptr) : json(task_id), trigger, jdump(input_refs),
-                          jdump(output), status, "heuristic", "deterministic", 0, 0, round4(ms), 0.0,
+                          jdump(output), status, mdl, prov, 0, 0, round4(ms), 0.0,
                           error.empty() ? json(nullptr) : json(error), 0, now}));
     emit("agent_run_finished", {{"run_id", id}, {"agent", agent}, {"trigger", trigger},
                                 {"task_id", task_id.empty() ? json(nullptr) : json(task_id)},
@@ -401,6 +405,56 @@ json AgentRuntime::knowledge_from_text(const std::string& raw_text, const std::v
     tools.push_back(tools_search);
 
     json rels = extract_relations(text, cues);
+    last_kb_model_.clear();
+    std::string llm_can, llm_exp, llm_ctx, llm_sens;
+    double llm_imp = 0.0;
+    // Optional LLM proposal from the assigned kb_ingestion model (via DSH bridge).
+    // Rule fields remain as fallback; tools/merge/audit still run unchanged.
+    if (models_ && models_->agent_llm_enabled("kb_ingestion")) {
+        std::string lerr;
+        auto raw = models_->call_agent(
+            "kb_ingestion",
+            "你是知识库归纳 agent（kb_ingestion）。从给定对话片段提炼一张知识卡。"
+            "只输出 JSON 对象：{\"canonical\":\"主名称\",\"aliases\":[\"别名\"],\"cues\":[\"线索\"],"
+            "\"context\":\"什么语境使用\",\"explanation\":\"中性客观解释\",\"sensitivity\":\"normal或politics\","
+            "\"importance\":0.0到1.0,\"relations\":[{\"type\":\"homophone或co_meme或alias\",\"target\":\"目标词\",\"weight\":0.8}]}。"
+            "不要杜撰未出现的指代；政治/敏感梗保持中性、仅解释语境。",
+            "文本：" + text + "\n候选线索：" + join(cues, "、"), 700, &lerr, 22.0);
+        json j = raw ? parse_llm_json(*raw) : json(nullptr);
+        if (j.is_object() && !jstr(j, "canonical", "").empty()) {
+            last_kb_model_ = models_->agent_model_label("kb_ingestion");
+            std::vector<std::string> merged = unique_strs(cues, 14);
+            std::set<std::string> seen;
+            for (const auto& c : merged) seen.insert(to_lower_ascii(c));
+            for (const char* ck : {"cues", "aliases"}) {
+                if (!j.value(ck, json::array()).is_array()) continue;
+                for (const auto& c : j[ck]) {
+                    if (!c.is_string()) continue;
+                    std::string t = trim(c.get<std::string>());
+                    if (!t.empty() && seen.insert(to_lower_ascii(t)).second && merged.size() < 14) merged.push_back(t);
+                }
+            }
+            cues = merged;
+            if (j.contains("relations") && j["relations"].is_array()) {
+                for (const auto& r : j["relations"]) {
+                    if (!r.is_object() || rels.size() >= 10) continue;
+                    std::string rt = jstr(r, "type", "related"), rd = trim(jstr(r, "target", ""));
+                    if (rd.empty()) continue;
+                    rels.push_back({{"type", rt}, {"target", rd}, {"weight", clampd(jnum(r, "weight", 0.7), 0.0, 1.0)},
+                                    {"note", "LLM 归纳关系"}});
+                }
+            }
+            llm_can = trim(jstr(j, "canonical", ""));
+            llm_exp = trim(jstr(j, "explanation", ""));
+            llm_ctx = trim(jstr(j, "context", ""));
+            llm_sens = trim(jstr(j, "sensitivity", ""));
+            llm_imp = jnum(j, "importance", 0.0);
+            tools.push_back({{"tool", "llm.extract_card"}, {"model", last_kb_model_}, {"canonical", llm_can}});
+        } else {
+            tools.push_back({{"tool", "llm.extract_card"}, {"model", models_->agent_model_label("kb_ingestion")},
+                             {"fallback", "rule"}, {"error", lerr.empty() ? json("parse_failed") : json(lerr)}});
+        }
+    }
     std::string evidence_str;
     for (const auto& e : evidence) evidence_str += e + " ";
     std::string actor_evidence = "kb_ingestion:" + trigger;
@@ -440,9 +494,11 @@ json AgentRuntime::knowledge_from_text(const std::string& raw_text, const std::v
             }
             merged["relations"] = allrels;
             std::string old_exp = trim(jstr(*ex, "explanation", ""));
-            if (old_exp.find(text) == std::string::npos) {
-                merged["explanation"] = utf8_truncate(old_exp.empty() ? text : old_exp + "；" + text, 800);
+            std::string add_exp = !llm_exp.empty() ? llm_exp : text;
+            if (old_exp.find(add_exp) == std::string::npos) {
+                merged["explanation"] = utf8_truncate(old_exp.empty() ? add_exp : old_exp + "；" + add_exp, 800);
             }
+            if (!llm_ctx.empty()) merged["context"] = llm_ctx;
             merged["confidence"] = std::max(jnum(*ex, "confidence", 0.5), 0.7);
             merged["importance"] = std::max(jnum(*ex, "importance", 0.5), 0.75);
             merged["source"] = jstr(*ex, "source", "kb_ingestion_agent");
@@ -462,28 +518,28 @@ json AgentRuntime::knowledge_from_text(const std::string& raw_text, const std::v
         }
     }
     if (card_id.empty()) {
-        std::string canonical = !cues.empty() ? cues[0] : utf8_truncate(text, 40);
+        std::string canonical = !llm_can.empty() ? utf8_truncate(llm_can, 60) : (!cues.empty() ? cues[0] : utf8_truncate(text, 40));
         json card = {{"kind", "knowledge"},
                      {"canonical", canonical},
                      {"aliases", json(cues)},
                      {"cues", json(cues)},
                      {"related_cues", json::array()},
                      {"relations", rels},
-                     {"context", "对话中由 KB 归纳 agent 提取的知识/梗候选"},
-                     {"explanation", utf8_truncate(text, 800)},
+                     {"context", !llm_ctx.empty() ? llm_ctx : "对话中由 KB 归纳 agent 提取的知识/梗候选"},
+                     {"explanation", !llm_exp.empty() ? utf8_truncate(llm_exp, 800) : utf8_truncate(text, 800)},
                      {"examples", json::array()},
                      {"gist", utf8_truncate(text, 400)},
                      {"detail", ""},
                      {"source", "kb_ingestion_agent"},
                      {"epistemic", "inferred"},
                      {"confidence", 0.7},
-                     {"sensitivity", politics_like(text + " " + canonical) ? "politics" : "normal"},
+                     {"sensitivity", (llm_sens == "politics" || politics_like(text + " " + canonical)) ? "politics" : "normal"},
                      {"status", "active"},
                      {"scope", "global"},
                      {"thread_id", ""},
                      {"roleplay", false},
                      {"evidence_event_ids", json(evidence)},
-                     {"importance", 0.75}};
+                     {"importance", llm_imp > 0 ? clampd(llm_imp, 0.1, 1.0) : 0.75}};
         std::string err;
         json up = kb_.upsert_card(card, actor_evidence, &err);
         if (!jbool(up, "ok", false)) {
@@ -547,7 +603,7 @@ json AgentRuntime::run_kb_agent_text(const std::string& text, const std::vector<
                                     {{"text", utf8_truncate(text, 200)}, {"cues", norm}},
                                     {{"card", card}, {"tools", tools}, {"errors", errors}, {"merges", merges},
                                      {"relations", relations}, {"experience_used", exp_used}},
-                                    ok ? "ok" : "partial", static_cast<double>(now_ms() - t0));
+                                    ok ? "ok" : "partial", static_cast<double>(now_ms() - t0), "", last_kb_model_);
     experience_write("kb_ingestion",
                      "知识卡归纳：先 search_similar 再 upsert/合并；谐音用「A是B的谐音」句法抽取；cues 优先显式线索",
                      "归纳一条知识时：1) 先 kb.search_similar（canonical 相同或相似度≥0.86 则合并，不重复建卡）；"
@@ -615,7 +671,8 @@ json AgentRuntime::process_day_job(const json& job) {
         try {
             l4_curation = l4_->curate_day(snapshot, day);
             record_run("l4_curator", task_id, "day_settlement", {{"day", day}, {"job_id", jid}},
-                       l4_curation, "ok", 0.0);
+                       l4_curation, "ok", 0.0, "",
+                       jstr(l4_curation, "mode", "") == "llm" ? jstr(l4_curation, "model", "") : "");
         } catch (const std::exception& e) {
             l4_curation = {{"ok", false}, {"error", e.what()}};
         }
@@ -632,7 +689,7 @@ json AgentRuntime::process_day_job(const json& job) {
                    {"experience_used", exp_used}};
     std::string run_id = record_run("kb_ingestion", task_id, "day_settlement",
                                     {{"day", day}, {"job_id", jid}, {"l2", l2.size()}, {"l3", l3.size()}},
-                                    result, ok ? "ok" : "partial", static_cast<double>(now_ms() - t0));
+                                    result, ok ? "ok" : "partial", static_cast<double>(now_ms() - t0), "", last_kb_model_);
     result["run_id"] = run_id;
     json fin = tiers_.finish_agent_day(day, result);
     experience_write("kb_ingestion",
@@ -709,6 +766,46 @@ json AgentRuntime::process_board() {
         std::string thread_id = jstr(r, "thread_id", "");
         json evidence = arr_load(jstr(r, "evidence_json", "[]"));
         std::string now = now_ms_iso();
+        // Optional LLM Manager judgement (via assigned manager model); deterministic
+        // rules remain the fallback and validation whitelist is always enforced.
+        std::string manager_llm;
+        if (models_ && models_->agent_llm_enabled("manager")) {
+            std::string merr;
+            auto raw = models_->call_agent(
+                "manager",
+                "你是维护层 Manager。判断留言板上的一个 request 应派给哪个子 agent。"
+                "可用子 agent：kb_ingestion（知识/梗归纳与 KB 写入，action=kb_ingest_text）。"
+                "只输出 JSON：{\"decision\":\"dispatch\"或\"reject\",\"to_agent\":\"...\",\"action\":\"kb_ingest_text\",\"reason\":\"简短理由\"}。"
+                "不支持的请求直接 reject；不要向用户确认。",
+                "来源：" + jstr(r, "from_agent", "") + "；目标：" + to_agent + "；标题：" + subject +
+                "；action=" + action + "；内容：" + utf8_truncate(jstr(payload, "text", ""), 600), 260, &merr, 18.0);
+            json mj = raw ? parse_llm_json(*raw) : json(nullptr);
+            if (mj.is_object()) {
+                manager_llm = models_->agent_model_label("manager");
+                std::string dec = jstr(mj, "decision", "");
+                std::string ma = jstr(mj, "to_agent", "");
+                std::string mact = jstr(mj, "action", "");
+                std::string mreason = jstr(mj, "reason", "");
+                if (dec == "reject") {
+                    db_.exec("UPDATE mm_agent_board SET status='rejected',resolved_by='manager',resolved_at=?,updated_at=? WHERE id=?",
+                             json::array({now, now, bid}));
+                    board_insert("note", "manager", jstr(r, "from_agent", ""), "Manager 请求未通过：" + subject,
+                                 mreason.empty() ? "Manager（LLM）判定不派发" : mreason,
+                                 {{"request_id", bid}, {"model", manager_llm}}, json::array(), thread_id, "", "done", 3);
+                    emit("agent_board_resolved", {{"board_id", bid}, {"status", "rejected"}, {"resolved_by", "manager"},
+                                                  {"model", manager_llm}}, thread_id, false, json::array());
+                    processed.push_back({{"board_id", bid}, {"status", "rejected"}, {"reason", mreason}, {"model", manager_llm}});
+                    continue;
+                }
+                if (std::find(known_agents().begin(), known_agents().end(), ma) != known_agents().end() && !ma.empty()) {
+                    to_agent = ma;
+                    if (!mact.empty()) payload["action"] = mact;
+                    action = jstr(payload, "action", "");
+                    board_insert("dispatch", "manager", to_agent, "Manager LLM 派单：" + subject,
+                                 mreason, {{"request_id", bid}, {"model", manager_llm}}, json::array(), thread_id, "", "open", 5);
+                }
+            }
+        }
         bool known = std::find(known_agents().begin(), known_agents().end(), to_agent) != known_agents().end();
         if (known && to_agent == "kb_ingestion" &&
             (action == "kb_ingest_text" || action.empty()) && !trim(jstr(payload, "text", "")).empty() &&
@@ -981,6 +1078,7 @@ json AgentRuntime::agents_status() {
     if (agent_mode && cfg_.agent_autorun) {
         out["note"] = jstr(out, "note", "") + " 当前 agent_autorun=true：时间推进/对话结束会自动 tick。";
     }
+    if (models_) out["model_assignments"] = models_->get();
     return out;
 }
 

@@ -14,6 +14,7 @@
 namespace galaxy {
 
 class L4Core;
+class ModelBridge;
 
 // P2/G3 maintenance-layer runtime:
 //   Manager routes sub-agent requests / day settlements; KB ingestion agent
@@ -24,6 +25,7 @@ class AgentRuntime {
 public:
     AgentRuntime(Database& db, const Config& cfg, MemoryKb& kb, ContextTiers& tiers,
                  EventLog& events, ActionLedger& ledger, L4Core* l4 = nullptr);
+    void set_model_bridge(ModelBridge* m) { models_ = m; }
 
     // Chat turn hook: Context Curator records L1/L2/L3 (deterministic core), then
     // (when maint_agents) records its run/experience and optionally runs a tick.
@@ -52,6 +54,8 @@ private:
     EventLog& events_;
     ActionLedger& ledger_;
     L4Core* l4_ = nullptr;
+    ModelBridge* models_ = nullptr;
+    std::string last_kb_model_;
 
     static const std::vector<std::string>& known_agents();
     static std::string now_ms_iso();
@@ -71,7 +75,8 @@ private:
     void finish_task(const std::string& task_id, const std::string& status, const json& result);
     std::string record_run(const std::string& agent, const std::string& task_id,
                            const std::string& trigger, const json& input_refs, const json& output,
-                           const std::string& status, double ms, const std::string& error = "");
+                           const std::string& status, double ms, const std::string& error = "",
+                           const std::string& model_used = "");
 
     json experience_retrieve(const std::string& agent, const std::vector<std::string>& cues,
                              const std::string& text);

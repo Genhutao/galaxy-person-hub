@@ -74,6 +74,10 @@ std::string l3_vec_text(const json& row) {
 
 ContextTiers::ContextTiers(Database& db, const Config& cfg, MemoryKb& kb) : db_(db), cfg_(cfg), kb_(kb) {}
 
+void ContextTiers::set_l2_llm(std::function<std::optional<std::string>(const std::string&, const std::string&)> fn) {
+    l2_llm_ = std::move(fn);
+}
+
 std::string ContextTiers::current_day_impl() const {
     json ci = envtime::clock_info(db_, cfg_);
     std::string d = jstr(ci, "date", "");
@@ -317,6 +321,21 @@ std::string ContextTiers::l2_store(const json& turn, const json& summary, const 
                                    const std::string& thread_id) {
     std::string turn_id = jstr(turn, "turn_id", "");
     std::string now = now_iso();
+    json refined = summary;
+    if (l2_llm_) {
+        std::string user = clean_line(jstr(turn, "user_text", ""));
+        std::string ai = clean_line(jstr(turn, "assistant_text", ""));
+        std::string maint = clean_line(jstr(turn, "maintenance_line", ""));
+        auto out = l2_llm_(
+            "你是上下文维护 agent（context_curator）。把这一轮的对话压缩成一句客观中文摘要（不超过 60 字），"
+            "保留关键对象、偏好/事件/约定，不要评论、不要换行。只输出这句摘要本身。",
+            "用户：" + user + "\n助手：" + ai + (maint.empty() ? "" : "\n行动：" + maint));
+        if (out && !trim(*out).empty()) {
+            refined["text"] = utf8_truncate(clean_line(*out), 80);
+            refined["summary_mode"] = "llm";
+        }
+    }
+    const json& summary_use = refined;
     auto existing = db_.one("SELECT id FROM mm_l2_summaries WHERE thread_id=? AND from_turn_id=? AND to_turn_id=''",
                             json::array({thread_id, turn_id}));
     std::string id = existing ? jstr(*existing, "id", "") : new_id("l2");
@@ -324,10 +343,10 @@ std::string ContextTiers::l2_store(const json& turn, const json& summary, const 
     if (turn.value("event_ids", json::array()).is_array()) {
         for (const auto& e : turn["event_ids"]) if (e.is_string()) refs.push_back(e);
     }
-    std::string text = utf8_truncate(clean_line(jstr(summary, "text", "")), 80);
-    json cues = summary.value("cues", json::array());
-    double imp = jnum(summary, "importance", 0.5);
-    std::string kind = jstr(summary, "kind", "concept");
+    std::string text = utf8_truncate(clean_line(jstr(summary_use, "text", "")), 80);
+    json cues = summary_use.value("cues", json::array());
+    double imp = jnum(summary_use, "importance", 0.5);
+    std::string kind = jstr(summary_use, "kind", "concept");
     if (existing) {
         db_.exec("UPDATE mm_l2_summaries SET text=?,cues_json=?,importance=?,kind=?,source_refs_json=?,status='active',"
                  "expires_day=?,updated_at=? WHERE id=?",

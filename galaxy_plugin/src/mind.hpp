@@ -15,8 +15,11 @@ namespace galaxy {
 // alcohol/sleep effects + vision-blur request chain (Mind -> Manager -> Executor)
 // + space-axis quota coupling (bandwidth scales tacit/gate/top-K/hops with a
 // strong-cue floor; knowledge/L4/tiers are never locked or modified).
+class ModelBridge;
+
 class MindEngine {
 public:
+    void set_model_bridge(ModelBridge* m) { models_ = m; }
     MindEngine(Database& db, const Config& cfg, EventLog& events, ActionLedger& ledger);
 
     json ensure_state();
@@ -46,6 +49,7 @@ private:
     const Config& cfg_;
     EventLog& events_;
     ActionLedger& ledger_;
+    ModelBridge* models_ = nullptr;
 
     json load_state() const;
     void write_state(const json& st, const std::string& reason);

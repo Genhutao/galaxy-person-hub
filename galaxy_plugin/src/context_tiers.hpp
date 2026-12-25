@@ -5,6 +5,8 @@
 #include "memory_kb.hpp"
 #include "util.hpp"
 
+#include <functional>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -23,6 +25,9 @@ namespace galaxy {
 class ContextTiers {
 public:
     ContextTiers(Database& db, const Config& cfg, MemoryKb& kb);
+    // Optional LLM refinement hook for L2 one-sentence summaries (set when a
+    // context_curator model is assigned; returns nullopt to keep rule summary).
+    void set_l2_llm(std::function<std::optional<std::string>(const std::string&, const std::string&)> fn);
 
     std::string current_day() const;
 
@@ -64,6 +69,7 @@ private:
     Database& db_;
     const Config& cfg_;
     MemoryKb& kb_;
+    std::function<std::optional<std::string>(const std::string&, const std::string&)> l2_llm_;
 
     std::string current_day_impl() const;
     void seed_l1_if_empty(const std::string& thread_id);

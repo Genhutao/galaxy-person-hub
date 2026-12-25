@@ -767,6 +767,26 @@ int run_server(Config cfg) {
         require_admin(req, "manual mind state set");
         send_json(res, 200, hub.mind_set(parse_body(req)));
     });
+
+    // ---------------- model assignments & clean runtime reset ----------------
+    GET("/api/model-assignments", [&hub](const httplib::Request&, httplib::Response& res) {
+        send_json(res, 200, hub.model_assignments());
+    });
+    POST("/api/model-assignments", [&hub, &require_admin](const httplib::Request& req, httplib::Response& res) {
+        require_admin(req, "model assignment update");
+        send_json(res, 200, hub.set_model_assignments(parse_body(req)));
+    });
+    POST("/api/model-assignments/bridge", [&hub, &require_admin](const httplib::Request& req, httplib::Response& res) {
+        // Local bridge discovery endpoint (Host auto-registers on startup or user sets via admin).
+        if (!admin_ok(req) && qp(req, "auto") != "1") {
+            require_admin(req, "model bridge config update");
+        }
+        send_json(res, 200, hub.set_model_bridge_config(parse_body(req)));
+    });
+    POST("/api/maintenance/reset-runtime", [&hub, &require_admin](const httplib::Request& req, httplib::Response& res) {
+        require_admin(req, "runtime data reset");
+        send_json(res, 200, hub.reset_runtime_data(parse_body(req)));
+    });
     POST("/api/memory/forget", [&hub](const httplib::Request& req, httplib::Response& res) {
         send_json(res, 200, hub.memory_forget(parse_body(req)));
     });
