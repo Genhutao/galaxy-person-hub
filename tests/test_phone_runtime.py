@@ -993,3 +993,25 @@ def test_cli_both_invocation_modes(tmp_path: Path) -> None:
             proc.wait(timeout=8)
         except subprocess.TimeoutExpired:
             proc.kill()
+
+
+def test_no_console_flash_qq_pids_no_subprocess_and_no_window_flags(monkeypatch):
+    """Regression: polling /qq/status must never spawn visible tasklist/cmd console windows."""
+    import subprocess as sp
+    from galaxy_plugin.phone_runtime import win_qr as wq
+
+    def forbidden_run(*args, **kwargs):
+        raise AssertionError("qq_pids must use Win32 snapshot, not spawn a tasklist console process")
+
+    monkeypatch.setattr(sp, "run", forbidden_run)
+    if wq.IS_WINDOWS:
+        pids = wq.qq_pids()
+        assert isinstance(pids, list) and all(isinstance(x, int) for x in pids)
+        assert wq._qq_pids_snapshot() == pids
+
+    # Verify leaf subprocess calls carry CREATE_NO_WINDOW (0x08000000)
+    if sp.os.name == "nt":
+        for rel in ("bilibili_app.py", "neronet.py"):
+            import pathlib, galaxy_plugin.phone_runtime as _pr
+            src = (pathlib.Path(_pr.__file__).parent / rel).read_text(encoding="utf-8")
+            assert "0x08000000" in src and "creationflags=_NO_WINDOW" in src

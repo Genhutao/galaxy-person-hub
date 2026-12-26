@@ -15,6 +15,7 @@ import io
 import json
 import math
 import os
+_NO_WINDOW = 0x08000000 if os.name == "nt" else 0  # subprocess.CREATE_NO_WINDOW: never flash a console
 import re
 import subprocess
 import threading
@@ -709,7 +710,7 @@ class BilibiliApp:
                     cmd += ["-headers", f"Referer: https://www.bilibili.com/video/{bvid}\r\nUser-Agent: {UA}\r\n"]
                 cmd += ["-ss", f"{t:.2f}", "-i", stream_url, "-frames:v", "1", "-vf", "scale=480:-2", "-q:v", "3", str(out)]
                 try:
-                    subprocess.run(cmd, capture_output=True, timeout=40, check=False)
+                    subprocess.run(cmd, capture_output=True, timeout=40, check=False, creationflags=_NO_WINDOW)
                 except Exception:
                     errs += 1
                     continue
@@ -765,7 +766,7 @@ class BilibiliApp:
             cmd += ["-headers", f"Referer: https://www.bilibili.com/video/{bvid}\r\nUser-Agent: {UA}\r\n"]
         cmd += ["-ss", f"{start:.2f}", "-t", f"{dur:.2f}", "-i", stream_url, "-vn", "-ac", "1", "-ar", "16000", str(tmp_wav)]
         try:
-            subprocess.run(cmd, capture_output=True, timeout=60, check=False)
+            subprocess.run(cmd, capture_output=True, timeout=60, check=False, creationflags=_NO_WINDOW)
             if not (tmp_wav.exists() and tmp_wav.stat().st_size > 100):
                 return []
 
@@ -1058,10 +1059,10 @@ class BilibiliApp:
         if not exe.exists():
             return ""
         now = time.time()
-        if self._version_cache[1] and now - self._version_cache[0] < 300:
+        if self._version_cache[1] and now - self._version_cache[0] < 3600:
             return self._version_cache[1]
         try:
-            r = subprocess.run([str(exe), "--version"], capture_output=True, text=True, timeout=5, check=False)
+            r = subprocess.run([str(exe), "--version"], capture_output=True, text=True, timeout=5, check=False, creationflags=_NO_WINDOW)
             ver = (r.stdout or "").strip().splitlines()[0].strip() if r.stdout else ""
             self._version_cache = (now, ver)
             return ver
@@ -1130,7 +1131,7 @@ class BilibiliApp:
                 self._download_yt_dlp(exe)
             else:
                 self._set_update_state("updating", 10, "运行 yt-dlp -U 自更新")
-                r = subprocess.run([str(exe), "-U"], capture_output=True, text=True, timeout=240, check=False)
+                r = subprocess.run([str(exe), "-U"], capture_output=True, text=True, timeout=240, check=False, creationflags=_NO_WINDOW)
                 out = ((r.stdout or "") + "\n" + (r.stderr or "")).strip()
                 for line in out.splitlines()[-4:]:
                     self._set_update_state("updating", 60, "yt-dlp -U 输出", line)

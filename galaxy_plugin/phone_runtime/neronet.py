@@ -11,6 +11,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+_NO_WINDOW = 0x08000000 if os.name == "nt" else 0  # subprocess.CREATE_NO_WINDOW: never flash a console
 import re
 import secrets
 import shutil
@@ -241,6 +242,7 @@ class NeroNetManager:
                     timeout=5,
                     check=False,
                     env={**os.environ, "NERONET_NODE": self.node_path},
+                    creationflags=_NO_WINDOW,
                 )
                 out = (r.stdout or "").strip()
                 m = re.search(r"(\d+\.\d+\.\d+)", out)
@@ -423,6 +425,7 @@ class NeroNetManager:
                     text=True,
                     timeout=180,
                     check=False,
+                    creationflags=_NO_WINDOW,
                 )
                 out = ((r.stdout or "") + "\n" + (r.stderr or "")).strip()
                 for line in out.splitlines()[-5:]:
@@ -550,6 +553,7 @@ class NeroNetManager:
                 text=True,
                 timeout=30,
                 check=False,
+                creationflags=_NO_WINDOW,
             )
             return {"ok": r.returncode == 0, "returncode": r.returncode, "message": "已请求 NeroNet 停止桥（不杀任何 QQ 进程）", "note": (r.stderr or "")[-200:] if r.returncode else ""}
         except subprocess.TimeoutExpired:

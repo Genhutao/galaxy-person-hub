@@ -57,17 +57,57 @@ def find_qq_executable() -> Dict[str, Any]:
     return {"found": False, "path": "", "candidates_checked": sorted(seen)}
 
 
+def _qq_pids_snapshot() -> List[int]:
+    """Pure Win32 Toolhelp32 process snapshot: spawns ZERO external processes (no console flash)."""
+    kernel32 = ctypes.windll.kernel32
+    TH32CS_SNAPPROCESS = 0x00000002
+
+    class PROCESSENTRY32W(ctypes.Structure):
+        _fields_ = [
+            ("dwSize", ctypes.c_ulong),
+            ("cntUsage", ctypes.c_ulong),
+            ("th32ProcessID", ctypes.c_ulong),
+            ("th32DefaultHeapID", ctypes.POINTER(ctypes.c_ulong)),
+            ("th32ModuleID", ctypes.c_ulong),
+            ("cntThreads", ctypes.c_ulong),
+            ("th32ParentProcessID", ctypes.c_ulong),
+            ("pcPriClassBase", ctypes.c_long),
+            ("dwFlags", ctypes.c_ulong),
+            ("szExeFile", ctypes.c_wchar * 260),
+        ]
+
+    snap = kernel32.CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0)
+    invalid = ctypes.c_void_p(-1).value
+    if snap in (0, invalid):
+        raise OSError("CreateToolhelp32Snapshot failed")
+    try:
+        entry = PROCESSENTRY32W()
+        entry.dwSize = ctypes.sizeof(PROCESSENTRY32W)
+        pids = set()
+        ok = kernel32.Process32FirstW(snap, ctypes.byref(entry))
+        while ok:
+            if entry.szExeFile and entry.szExeFile.lower() == "qq.exe":
+                pids.add(int(entry.th32ProcessID))
+            ok = kernel32.Process32NextW(snap, ctypes.byref(entry))
+        return sorted(pids)
+    finally:
+        kernel32.CloseHandle(snap)
+
+
 def qq_pids() -> List[int]:
     if not IS_WINDOWS:
         return []
+    try:
+        return _qq_pids_snapshot()
+    except Exception:
+        pass
+    # Fallback (still CREATE_NO_WINDOW so no console window can ever pop up)
     pids = set()
     try:
         r = subprocess.run(
             ["tasklist", "/FI", "IMAGENAME eq QQ.exe", "/FO", "CSV", "/NH"],
-            capture_output=True,
-            text=True,
-            timeout=6,
-            check=False,
+            capture_output=True, text=True, timeout=5, check=False,
+            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
         )
         for row in csv.reader((r.stdout or "").splitlines()):
             if len(row) >= 2 and row[0].lower() == "qq.exe":
