@@ -763,7 +763,12 @@ def create_server(
     **runtime_kwargs: Any,
 ) -> ThreadingHTTPServer:
     rt = runtime or PhoneRuntime(port=port, **runtime_kwargs)
-    httpd = ThreadingHTTPServer((host, int(port)), make_handler(rt))
-    httpd.daemon_threads = True
+    class _SingleBindHTTPServer(ThreadingHTTPServer):
+        # Windows SO_REUSEADDR would otherwise let two sidecars bind the same
+        # loopback port simultaneously (split-brain on Outbox delivery). Refuse second bind.
+        allow_reuse_address = False
+        daemon_threads = True
+
+    httpd = _SingleBindHTTPServer((host, int(port)), make_handler(rt))
     httpd.phone_runtime = rt  # type: ignore[attr-defined]
     return httpd
