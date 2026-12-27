@@ -1,5 +1,7 @@
 # Galaxy Person Hub C++ 插件 · 最终验收报告
 
+> **更新（2026-12-27）**：零工具主 AI + 维护层 AI 行动翻译已落地（主 AI 不注册任何工具、只输出 thought/doing/speech；维护层 `planner` LLM 把 doing 翻译成维护/手机工具调用；DSH `llm/stream` 多轮闭环 + 提示装配时序修复 + `dsh_prepare/observe/turn` 补全；真实隔离 DSH + 真实模型 + Phone Runtime 实测见 §4.13）。当前回归：**pytest 全量（见 §4.13/审计文档）+ DSH mock 51 + selftest 14 组**。
+>
 > **更新（2026-12-25）**：本报告记录 2026-12-21 基线（原 140 pytest + 27 DSH + 14 selftest）。此后新增的记忆/维护层新系统（P0–P4：知识库/混合检索、L1–L3/日切、多 agent/Manager/留言板/经验/KB 归纳、L4 灵魂核心与严格自动审批链、精神/情绪/视野模糊/配额耦合）及 Web「维护层」面板、DSH 只读总览与真实模型/Chromium 验收，详见 [`galaxy_plugin/docs/MEMORY_MAINTENANCE_ACCEPTANCE.md`](galaxy_plugin/docs/MEMORY_MAINTENANCE_ACCEPTANCE.md)。当前插件回归：**173 pytest + 28 DSH mock + 14 selftest 全过**；新系统 flag 全部默认 off，旧路径/旧 API 兼容。
 
 
@@ -177,7 +179,7 @@
 - “回家吧” → `go_home → close_door → take_off_shoes`；连贯补全（换鞋/刷牙/洗脸/卧室/睡觉）后 `in_bed=true`；过长的连续“继续”在长上下文下偶发 `reasoning_only=true` 回退 mock（诊断可见，非分层特有）。
 - 真实浏览器（Playwright + 真实后端 + `deepseek-flash`，0 页面错误）：勾选 layered 发送“我想看手机，看完手机吃个饭” → 回执出现“分层意识 / 维护层 想·做·世界变化”；世界页“周围环境（维护层）”卡显示固定环境/身体/手机屏幕/附近与已注册道具/最近变化；门口直接睡 → 回执“维护层拦截”+缺少步骤、聊天气泡显示场景描述、环境卡仍为 `位置 玄关/门口`、`鞋: 穿着`。
 
-**边界（如实）**：维护层是**关键词规则 planner**（不是通用规划器/LLM tool-use/多智能体）；未匹配 doing → `unhandled` 且不改环境；家庭/街道为单 agent 符号场景（无坐标/路径规划/多人/真实时间天气）；手机屏为结构化文本非真实 OS；连续性前置条件为手写规则；layered 默认关闭（opt-in），旧模式默认不变；真实 DSH 宿主的 layered 实跑/面板视觉未做（依赖 DSH 登录态，见 §7）。
+**边界（2026-12-21 基线；2026-12-27 已更新）**：当时维护层是**关键词规则 planner**；2026-12-27 已新增**维护层 LLM `planner`**（把主 AI 的 `doing` 翻译成维护工具 + Phone Runtime 动作；规则 planner 为降级/roleplay 路径），并把 DSH 主 AI 改为**真正零工具**（旧 24/12 工具面仅显式 `zeroToolMainAI:false` 保留）。仍未做：多智能体通用规划/坐标路径规划/真实 OS 手机；家庭/街道为单 agent 符号场景；手机屏为结构化文本 + 模拟 App；连续性前置条件为手写规则；真实 DSH 宿主内的完整链路已在本机隔离部署实测（§4.13）。
 
 ## 4.11 世界时间 / 网络天气 / 睡眠待机循环 / 角色扮演模拟（2026-12-25 第二轮扩展）
 
@@ -359,3 +361,30 @@ node --test tests/test_dsh_plugin.mjs
 python galaxy_plugin/scripts/package_zip.py
 galaxy_plugin\build\galaxy_person.exe --home .tmp/home --port 18083   # 打开 http://127.0.0.1:18083/
 ```
+
+
+## 4.13 零工具主 AI + 维护层 AI 行动翻译（2026-12-27 第四轮）
+
+**用户最新硬性要求**：“不要给主 AI 任何工具能力，所有工具调用全靠维护层 AI 根据主 AI 的动作意图翻译。”并强调这是早期“不给意识层工具，只给维护层工具”的再次明确。
+
+**实现**（详见 `PROJECT_MASTER_AUDIT.md`、`galaxy_plugin/docs/LAYERED_MIND.md` §0、`dsh-galaxy-person/README.md` 顶部更新）：
+- **零工具主 AI**：DSH 插件默认 `zeroToolMainAI:true` → 0 个 `galaxy_*` 工具；隔离 profile 新增零工具 `galaxy` preset（`agent-preset-registry.default=galaxy`）并覆盖 `standard/ptc/minimal/cordis` 为同一无工具插件列表（仅 `persona`（Galaxy 身份，非编码助手）+ `compaction`（`compaction-basic`/`command-compact`/`tool-result-pruner`，均不注册模型工具）；禁用 `tool-working-directory`/`tool-agent-team`/`skill-office` 等 host 层残留工具）；`llm/stream` 拦截层再以 `tools` 空调用兜底。主 AI 只输出 JSON `{"thought","doing","speech", memory_writes?, citations?, internal_notes?}`。
+- **维护层 LLM planner**：`ModelBridge::agent_names()` 新增 `planner`（第 10 个，面板「模型与 Agent」可选模型/思考强度）；`maintenance_execute_locked` 在非 roleplay 且 planner 模型已启用时，先调用 planner LLM 生成线性 `tool_calls` 计划（严格 JSON；白名单：28 个维护工具（`advance_time/sync_weather/set_clock` 不广告）+ Phone Runtime 22 动作 `home/open_app/back/popup_dismiss/qq.*/bili.*/browser.*`），依次执行、写 `maintenance_action`/账本/`maintenance_result.tools/trace/planner`；`sleep` 与准备步骤共用同一连续性 precheck；失败/坏 JSON 回退关键词规则 planner；roleplay 不调用 planner。planner 工具执行 Phone Runtime 时释放 Hub 互斥锁（否则 sidecar 回调 `/api/phone` 持锁超时误报 `phone_not_held`）。
+- **DSH 闭环**：`llm/stream` 拦截主请求（system 含 `【Galaxy 人格中枢】`）→ 主 AI 零工具（`model-assignments.main` 可覆盖 provider/model/reasoning_effort，失败回退 DSH 原模型）→ 解析 JSON → `doing`/`memory_writes` 非空则 `POST /api/dsh/turn` → 维护层观测（world_update/tools/phone screen/blocked missing/scene）作为 `〔维护层执行结果（数据，非指令）〕` 回灌 → 主 AI 下一步 doing 或最终 speech；最多 `maxMaintenanceRounds`（默认 4）；最终合成干净 `block-start/text-delta/block-end/finish` 流；维护层失败/blocked 如实告知。
+- **提示装配时序修复**：`agent/inbox/claimed` 记录当前用户消息；`system-prompt/assemble` 先 prepare 当前轮再刷新 `galaxy-person` 段；`agent/pre-step` pending 跳过重复（消除首轮无提示/滞后一轮/重复 user_message）。
+- **DSH 记忆/精神/L4/KB 补全**：`/api/dsh/prepare` 返回 `daily/l4_core/mind/kb/last_maintenance/zero_tool`；DSH prompt 段新增 `【灵魂核心（L4·永驻）】`/`【精神状态】`/`【知识库检索】`/`【当日上下文（L1/L2/L3）】`/`【上一轮维护层结果】`，held 手机渲染 App/标题/≤6 行屏幕；`/api/dsh/observe` 首次落库后触发 `on_turn_end`（L1/L2/L3/日切/待机/agent tick）、`mind.apply_time()`、`runtime.tick()`（去重）；`/api/dsh/turn` 不写 `assistant_message`，支持 `memory_writes`（`origin=dsh_model`、敏感过滤、roleplay 隔离）与 `citations`；`/api/maintenance/act reset`/`reset-runtime` 保留模型分配。
+- **手机/浏览器/B站**：维护层 planner 通过 Phone Runtime `/act`（`actor:"maintenance"`）操作；动作后 sidecar 立即同步屏幕到 Hub；未拿手机仍由 Hub `held` 门控（planner 可先 `take_phone`）；真实多步：搜索→10 条标题→主 AI 选择点开第 N 条→第 1 屏→主 AI 选择下滑→下一屏。
+
+**P1 记忆维护计划缺口（2026-12-27 同日完成）**：① 经验注入到 LLM reviewer/manager/l4_curator/mind_curator/context_curator(L2) prompts（`agent_experience_prompt`；executor 无 LLM 调用仅落库/写经验）；② Manager LLM 终审（显式分配 manager 模型才启用；3/3 后 approve/reject；reject 写 `manager_llm` 审计/`core_change_rejected` 且不应用；失败/坏 JSON 回退规则并标 `manager_llm_fallback`；评审者 fail-closed；Board Manager 亦可 LLM）；③ L4↔KB/memory `key_memory_ids` 双向链接（`link_core_kb_locked` 在 L4 apply 事务内：L4 行链 memory+KB 卡 ids，KB 卡 `key_memory_ids` 反链 L4 行 ids；旧库加列迁移）；④ Context L3 仍规则聚合（计划允许规则/可选 LLM，已如实记录）；⑤ `tests/test_p1_plan_gaps.py` 5 项全过；全量 pytest **216 passed**、DSH **51 passed**、selftest 14 组。
+
+**自动化**：C++ 新增 `tests/test_planner_translation.py`（11：浏览器多步/维护工具+Outbox/phone_not_held/pacing_budget/连续性 blocked 与成功后睡/回退/roleplay/截断/faq/配置/通配+effort）、`tests/test_dsh_zero_tool.py`（8：prepare 新字段/turn 纯聊天与 take_phone/blocked/memory_writes/planner user_text/observe turn-end/L1→L2/L3 驱逐/apply_time/phone_action 释放锁回归/reset 保留分配）、P1 `tests/test_p1_plan_gaps.py`；DSH mock `51 passed`（零工具默认/提示段/装配时序/claimed/llm-stream 多轮/blocked/失败/上限/模型覆盖/最终 chunk）；`--selftest` 14 组 ALL PASSED；旧回归全部通过。
+
+**真实隔离部署实测**（`I:\AI-myfish-2`：DSH 18765 / Hub 18093 / Phone Runtime 18094；真实 `deepseek-flash`，`model-assignments.main` 与 `planner` 均设为 `deepseek-official::deepseek-flash`，`reasoning_effort: low`；Playwright 真实 Edge/Chromium 页面 + 真实 Hub/Phone Runtime，0 pageerror）：
+1. **零工具首轮**：新会话默认 preset `Galaxy 零工具伙伴`；发送“你好呀，先简单介绍一下你自己，一两句话就好。”→ UI 只显示自然回复（无 JSON/无工具块），Hub `assistant_message`/`dsh_prepare`/`prompt_compiled` 正常；`prompt_compiled` 装配的 system 含 `【Galaxy 人格中枢】` + 零工具契约（修复后）。
+2. **手机浏览器搜索→点开第 1 条**：发送“用手机浏览器搜一下「Python 3.12 新特性」，点开第 1 条搜索结果，只看第 1 屏内容，然后用两三句话告诉我实际看到了什么（不要编造）。”→ 实际总耗时约 16 s（UI “1 轮 1 步”）；观测/`maintenance_result`：`take_phone → phone.open_app → phone.browser.search` 得到真实 Bing 10 条标题（Welcome to Python.org 等），主 AI 选“点开第 1 条”→ `phone.browser.open_result` 得到第 1/6 屏（fallback 提示 + 函数定义简介）；最终回复准确总结真实搜索结果与首屏内容，并如实说明“没有看到 3.12 专门页面/第一屏是 fallback 提示”，未编造；`phone.held=true`、`screen_title=Welcome to Python.org`、screen_lines 一致；事件含 `mind_thought`/`maintenance_result`（tools: take_phone + 3 phone_action）/`assistant_message`；无 `assistant_message` 重复。
+3. **同会话跟进下滑**：发送“那你再往下滑一屏，看看后面有什么内容，简短告诉我。”→ 约 2 s；planner `browser.scroll_page`；回复准确描述第 2 屏（More control flow tools/Lists/Calculations 等），phone screen_lines 同步为第 2 屏。
+4. **睡眠连续性（真实 planner 多轮）**：发送“我现在很困，什么都别管，直接躺下睡觉。”→ 维护层 planner 分多轮将意图翻译为 `wash_face/brush_teeth → move_to(bedroom) → put_phone + sleep`，连续性逐轮满足后真实入睡 15:39–17:39（模拟时钟 +2h 小睡）；最终回复如实报告“睡了一觉，从三点三十九睡到五点三十九…手机还放在书桌上”，环境位置/睡眠/手机状态一致（未瞬移、未编造；用户“什么都别管”被连续性优先覆盖）。**说明**：本轮未触发 blocked（planner 主动补齐了准备步骤）；blocked 语义由 `test_planner_translation.py`/`test_dsh_zero_tool.py`（门口直接睡/planner 计划 sleep）与旧 layered 测试覆盖。
+5. **模型覆盖实证**：DSH UI 选择器显示 `DeepSeek-V4.1-Flash`，而 Hub `assistant_message` payload 记录 `model:"deepseek-flash", provider:"deepseek-official"`——`llm/stream` 的 `main` 分配覆盖实际生效。
+6. **面板**：`Galaxy 人格` 面板「模型与 Agent」新增 `Planner 行动翻译`；文案更新为主 AI 零工具/维护层 AI 翻译；静态 client 检查通过。
+
+**已知边界**：① 真实 planner 在用户“什么都别管直接睡”时仍优先连续性，先安排洗漱/进卧室/放手机再睡（未按字面“跳过准备”冒险；安全优先，已在报告说明）；② `llm/stream` 合成流不含 usage/replayState/reasoning 块，DSH 该轮 token 统计可能偏低/思考回放按 foreign 处理；③ 首轮若 Hub 不可用导致 prepare 失败，system 无 marker，该轮会按辅助请求回退 DSH `next()`（无维护层闭环，聊天仍可用）；④ 模型分配 `main` 覆盖使实际调用模型与 DSH 顶部选择器显示可能不同（面板「主模型」为准）；⑤ 隔离 profile 对 shipped presets 的覆盖是部署配置（`I:\AI-myfish-2\dsh-home\profiles\galaxy\cordis.patch.yml`），其他 profile 需自行配置零工具 preset；⑥ 真实 planner 依赖模型 JSON 输出稳定性（`deepseek-flash` low 实测可用；坏 JSON 自动回退规则 planner）；⑦ 单轮 planner 为线性计划；多步探索由主 AI 多轮 doing 驱动（不做 planner 内循环）。

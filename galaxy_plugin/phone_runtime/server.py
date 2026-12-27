@@ -377,6 +377,16 @@ class PhoneRuntime:
         ms = (time.perf_counter() - t0) * 1000
         self.audit.record(actor, action.split(".")[0] if action else "phone", action, params, bool(result.get("ok")), ms, policy_note)
         self._mark_dirty()
+        # Push the fresh screen/state to Hub synchronously for app actions so the
+        # maintenance turn response (and its phone.screen_lines) reflects this
+        # action immediately instead of waiting for the 1.2s background sync.
+        if action not in ("home", "back"):
+            try:
+                if self.hub.post_phone_state(self._phone_state_payload()):
+                    self._dirty = False
+                    self._last_sync_ts = time.time()
+            except Exception:
+                pass
         return result
 
     def _dispatch(self, action: str, params: Dict[str, Any], actor: str, thread_id: Optional[str]) -> Dict[str, Any]:

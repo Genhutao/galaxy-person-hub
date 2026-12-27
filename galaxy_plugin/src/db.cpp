@@ -244,7 +244,8 @@ CREATE TABLE IF NOT EXISTS mm_knowledge_cards (
   status TEXT NOT NULL DEFAULT 'active', scope TEXT NOT NULL DEFAULT 'global', thread_id TEXT,
   roleplay INTEGER NOT NULL DEFAULT 0, merged_into TEXT,
   evidence_event_ids_json TEXT NOT NULL DEFAULT '[]', importance REAL NOT NULL DEFAULT 0.5,
-  created_at TEXT NOT NULL, updated_at TEXT NOT NULL, version INTEGER NOT NULL DEFAULT 1
+  created_at TEXT NOT NULL, updated_at TEXT NOT NULL, version INTEGER NOT NULL DEFAULT 1,
+  key_memory_ids_json TEXT NOT NULL DEFAULT '[]'
 );
 CREATE INDEX IF NOT EXISTS idx_mm_cards_status ON mm_knowledge_cards(status, scope, thread_id);
 CREATE INDEX IF NOT EXISTS idx_mm_cards_canonical ON mm_knowledge_cards(canonical);
@@ -481,6 +482,16 @@ Database::Database(const std::string& path) : path_(path) {
             if (jstr(c, "name", "") == "cues_json") { has_cues = true; break; }
         }
         if (!has_cues) exec("ALTER TABLE mm_l1_turns ADD COLUMN cues_json TEXT NOT NULL DEFAULT '[]'");
+    }
+    // Additive migration: KB card ↔ L4 key_memory_ids links (bidirectional link
+    // stored on the card as linked L4 core row ids; L4 row keeps memory/card ids).
+    {
+        bool has_l4links = false;
+        auto cols = query("PRAGMA table_info(mm_knowledge_cards)");
+        for (const auto& c : cols) {
+            if (jstr(c, "name", "") == "key_memory_ids_json") { has_l4links = true; break; }
+        }
+        if (!has_l4links) exec("ALTER TABLE mm_knowledge_cards ADD COLUMN key_memory_ids_json TEXT NOT NULL DEFAULT '[]'");
     }
 }
 

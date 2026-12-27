@@ -50,6 +50,10 @@ public:
     std::string agent_effort(const std::string& agent) const;
 
     bool agent_llm_enabled(const std::string& agent) const;
+    // True only when the agent's model was assigned directly via a per-agent
+    // entry (wildcard "*" batches do NOT count). Used to gate opt-in LLM stages
+    // such as the Manager final sign-off without affecting rule-engine defaults.
+    bool agent_explicitly_assigned(const std::string& agent) const;
     std::string agent_model_label(const std::string& agent) const;
 
     // Execute an LLM call for an assigned agent model through the DSH Host bridge.

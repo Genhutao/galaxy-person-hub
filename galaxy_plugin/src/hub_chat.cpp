@@ -228,8 +228,11 @@ void PersonHub::store_memory_items_locked(const std::string& thread_id, bool rol
         }
         std::string kind = jstr(raw, "kind", "episode");
         if (kind != "episode" && kind != "claim" && kind != "preference" && kind != "consolidation") kind = "episode";
-        std::string source = jstr(raw, "source", origin == "model" ? "model" : "user_said");
-        if (source.empty()) source = origin == "model" ? "model" : "user_said";
+        // Main-AI authored memory (origin "model" on /api/chat, "dsh_model" on
+        // /api/dsh/turn) is model-sourced; local worker extraction is user_said.
+        const bool model_origin = origin == "model" || origin == "dsh_model";
+        std::string source = jstr(raw, "source", model_origin ? "model" : "user_said");
+        if (source.empty()) source = model_origin ? "model" : "user_said";
         std::string epistemic = jstr(raw, "epistemic", "user_said");
         if (epistemic.empty()) epistemic = "user_said";
         std::vector<std::string> cues;
@@ -241,7 +244,7 @@ void PersonHub::store_memory_items_locked(const std::string& thread_id, bool rol
                                          {{"origin", origin}});
             EventInput me;
             me.topic = "memory_written";
-            me.producer = origin == "model" ? "provider" : "local_worker";
+            me.producer = model_origin ? "provider" : "local_worker";
             me.thread_id = thread_id;
             me.roleplay = mem_roleplay;
             me.payload = {{"memory_id", item["id"]}, {"kind", item["kind"]}, {"gist", item["gist"]},
@@ -1825,7 +1828,54 @@ json PersonHub::dsh_prepare_impl_locked(const json& body) {
     if (jbool(l4, "fallback", false)) warnings.push_back("local_worker_fallback:l4");
     json l4_ev = emit_local_job_locked("l4", l4, thread_id, event_ids);
     json env = surroundings_locked();
+    const bool zero_tool = jbool(body, "zero_tool", false);
     bool layered = bhas(body, "layered") ? jbool(body, "layered", false) : cfg_.layered_mind;
+    // Zero-tool DSH main AI requests always get the layered contract sections
+    // (the plugin builds its own zero-tool contract; `layered` stays echo-safe).
+    if (zero_tool) layered = true;
+
+    // Same per-turn memory/persona projections as chat_impl_locked: L1/L2/L3
+    // daily context, persistent L4 soul core, programmatic mind state and KB
+    // hybrid retrieval. Roleplay never reads the real mind/core/KB projections.
+    json daily_info = json::object();
+    if (cfg_.context_tiers && !thread_id.empty()) daily_info = tiers_.prompt_daily(thread_id, text, cues);
+    json l4_core_info = json::object();
+    if (cfg_.core_auto_approval && !roleplay) l4_core_info = l4_core_.core_for_prompt();
+    json mind_info = json::object();
+    if (cfg_.mind_state && !roleplay) mind_info = mind_.prompt_info();
+    json kb_info = json::object();
+    if (cfg_.kb_hybrid && !roleplay) {
+        KbSearchOptions kopt;
+        kopt.limit = cfg_.mind_state ? mind_.scaled_top_k(5) : 5;
+        kopt.min_score = 0.12;
+        kopt.allow_roleplay = false;
+        kopt.allow_cross_thread = true;
+        kopt.use_vectors = kb_.embedding_enabled();
+        kopt.max_relation_hops = cfg_.mind_state ? mind_.scaled_hops(1) : 1;
+        if (cfg_.core_auto_approval) {
+            for (const auto& c : l4_core_.core_cues()) if (c.is_string()) kopt.core_cues.push_back(c.get<std::string>());
+        }
+        kb_info = kb_.search(text, cues, kopt);
+    }
+    // Latest maintenance-layer result for this thread (for the DSH prompt's
+    // 【上一轮维护层结果】 section); read-only and still returned on replay.
+    json last_maint = nullptr;
+    {
+        EventFilter mf;
+        mf.thread_id = thread_id;
+        mf.topic = "maintenance_result";
+        mf.limit = 1;
+        auto mevs = events_.list(mf);
+        if (!mevs.empty() && mevs.front().is_object()) {
+            const json& me = mevs.front();
+            json mp = me.value("payload", json::object());
+            if (!mp.is_object()) mp = json::object();
+            last_maint = {{"world_update", jstr(mp, "world_update", "")},
+                          {"doing", jstr(mp, "doing", "")},
+                          {"blocked", jbool(mp, "blocked", false)},
+                          {"occurred_at", jstr(me, "occurred_at", "")}};
+        }
+    }
 
     PromptInput pi;
     pi.user_text = text;
@@ -1845,6 +1895,10 @@ json PersonHub::dsh_prepare_impl_locked(const json& body) {
     pi.self_state = ss;
     pi.memory_search = search;
     pi.l4 = l4;
+    pi.daily = daily_info;
+    pi.l4_core = l4_core_info;
+    pi.mind = mind_info;
+    pi.kb = kb_info;
     pi.thread = existing.value_or(json(nullptr));
     pi.thread_links = links;
     pi.allow_cross_thread = jbool(body, "allow_cross_thread", false);
@@ -1905,6 +1959,13 @@ json PersonHub::dsh_prepare_impl_locked(const json& body) {
         {"memory_search", search},
         {"memory_writes", memory_writes},
         {"memory_skipped", memory_skipped},
+        // Additive DSH prompt sections + previous maintenance result + zero-tool echo.
+        {"daily", daily_info},
+        {"l4_core", l4_core_info},
+        {"mind", mind_info},
+        {"kb", kb_info},
+        {"last_maintenance", last_maint},
+        {"zero_tool", zero_tool},
         {"self_state", ss},
         {"warnings", warnings},
         {"event_ids", event_ids_json},
@@ -1975,7 +2036,8 @@ json PersonHub::dsh_observe_impl_locked(const json& body) {
     ae.producer = "dsh";
     ae.thread_id = thread_id;
     ae.roleplay = roleplay;
-    ae.cues = extract_cues(text);
+    std::vector<std::string> observe_cues = extract_cues(text);
+    ae.cues = observe_cues;
     ae.idempotency_key = idem;
     ae.payload = {{"text", text}, {"model", model}, {"provider", provider}, {"session_id", session_id},
                   {"source", "dsh"}, {"roleplay", roleplay}, {"speech_action_id", action["id"]},
@@ -1990,16 +2052,344 @@ json PersonHub::dsh_observe_impl_locked(const json& body) {
     json oev = events_.append(oe);
     event_ids.push_back(oev["id"]);
     threads_.touch(thread_id, utf8_truncate(text, 300));
+
+    // ---- turn-end hooks (first write only; idempotent replay returned above) ----
+    // DSH zero-tool turns do not go through /api/chat, so this is the turn-end
+    // point for L1/L2/L3 context tiers, mind time application and (when enabled)
+    // maintenance-agent runtime ticks. The maintenance layer's result from this
+    // turn is forwarded as `maintenance_line`; `user_text` falls back to the
+    // thread's latest user_message (written by /api/dsh/prepare).
+    json last_user_ev = nullptr;
+    json last_maint_ev = nullptr;
+    {
+        EventFilter f;
+        f.thread_id = thread_id;
+        f.topic = "user_message";
+        f.limit = 1;
+        auto evs = events_.list(f);
+        if (!evs.empty() && evs.front().is_object()) last_user_ev = evs.front();
+    }
+    {
+        EventFilter f;
+        f.thread_id = thread_id;
+        f.topic = "maintenance_result";
+        f.limit = 1;
+        auto evs = events_.list(f);
+        if (!evs.empty() && evs.front().is_object()) last_maint_ev = evs.front();
+    }
+    std::string user_text_eff = trim(bstr(body, "user_text", ""));
+    if (user_text_eff.empty() && last_user_ev.is_object()) {
+        json up = last_user_ev.value("payload", json::object());
+        user_text_eff = trim(jstr(up, "text", ""));
+    }
+    std::string maint_line_eff = trim(bstr(body, "maintenance_line", ""));
+    if (maint_line_eff.empty() && last_maint_ev.is_object()) {
+        json mp = last_maint_ev.value("payload", json::object());
+        maint_line_eff = trim(jstr(mp, "world_update", ""));
+    }
+    maint_line_eff = utf8_truncate(maint_line_eff, 200);
+
+    json tier_info = json::object();
+    json mind_out = json::object();
+    bool ticked_by_hook = false;
+    // Event-id set handed to the turn-end hook: this observe's events plus the
+    // turn's user_message and latest maintenance_result (when present). With
+    // context tiers on, the response `event_ids` is merged with that set.
+    std::vector<std::string> hook_eids = event_ids;
+    if (last_user_ev.is_object()) hook_eids.push_back(jstr(last_user_ev, "id", ""));
+    if (last_maint_ev.is_object()) hook_eids.push_back(jstr(last_maint_ev, "id", ""));
+    if (cfg_.context_tiers) {
+        tier_info = runtime_.on_turn_end(thread_id, user_text_eff, text, maint_line_eff, observe_cues, hook_eids, roleplay);
+        if (tier_info.contains("agent_tick")) ticked_by_hook = true;  // on_turn_end already ticked
+    }
+    if (cfg_.mind_state && !roleplay) mind_.apply_time();
+    if (cfg_.mind_state) mind_out = mind_.state_view();
+    // Maintenance-agent runtime tick (when autorun is on). on_turn_end already
+    // ticks when maint_agents+agent_autorun are both on, so avoid a double tick.
+    json tick_info = nullptr;
+    if (cfg_.maint_agents && cfg_.agent_autorun && !ticked_by_hook) {
+        tick_info = runtime_.tick();
+    }
+
     json event_ids_json = json::array();
-    for (const auto& e : event_ids) event_ids_json.push_back(e);
+    {
+        std::set<std::string> seen;
+        const std::vector<std::string>& out_ids = cfg_.context_tiers ? hook_eids : event_ids;
+        for (const auto& e : out_ids) {
+            if (e.empty() || !seen.insert(e).second) continue;
+            event_ids_json.push_back(e);
+        }
+    }
     return json{{"ok", true}, {"thread_id", thread_id}, {"event_id", aev["id"]}, {"action_id", action["id"]},
                 {"reused", false}, {"self_state", ledger_.self_state(thread_id, cfg_.action_limit)},
-                {"event_ids", event_ids_json}};
+                {"event_ids", event_ids_json},
+                {"tier", tier_info}, {"mind", mind_out}, {"tick", tick_info}};
 }
 
 json PersonHub::dsh_observe(const json& body) {
     std::lock_guard<std::recursive_mutex> lock(mu_);
     return dsh_observe_impl_locked(body);
+}
+
+// ---------------------------------------------------------------------------
+// DSH zero-tool turn
+// ---------------------------------------------------------------------------
+// The DSH main AI has no tools: it emits natural-language intent (`doing`,
+// `thought`, `speech`) plus optional `memory_writes`/`citations`. This endpoint
+// stores the memory writes through the same guarded path as /api/chat, records
+// `mind_thought`, and hands the single `doing` to the maintenance layer
+// (maintenance_execute_locked → LLM planner when a `planner` model is assigned,
+// rule planner fallback).  The response carries the maintenance observations /
+// world update / phone screen / environment back to the plugin. It never writes
+// `assistant_message` (owned by /api/dsh/observe, which also runs turn-end hooks).
+json PersonHub::dsh_turn_impl_locked(const json& body) {
+    std::string thread_id = trim(bstr(body, "thread_id", ""));
+    if (thread_id.empty()) throw ApiError(400, "bad_request", "thread_id is required");
+    std::string user_text = trim(bstr(body, "user_text", ""));
+    std::string thought = bstr(body, "thought", "");
+    std::string doing = trim(bstr(body, "doing", ""));
+    std::string speech = bstr(body, "speech", "");
+    std::string session_id = bstr(body, "session_id", "");
+    (void)session_id;  // accepted for forward-compat; prepare already stores it
+    bool roleplay = jbool(body, "roleplay", false);
+    std::vector<std::string> warnings;
+    std::vector<std::string> event_ids;
+    std::vector<std::string> action_ids;
+
+    // dsh_prepare normally created the thread and recorded user_message already.
+    // A direct call without prepare still gets a thread + thread_created event
+    // (same as dsh_prepare), but never writes a duplicate user_message.
+    auto existing = threads_.get(thread_id);
+    if (!existing) {
+        std::string title = bstr(body, "title", "DSH 对话");
+        if (title.empty()) title = "DSH 对话";
+        existing = ensure_thread_locked(thread_id, "conversation", title);
+        EventInput te;
+        te.topic = "thread_created";
+        te.producer = "hub";
+        te.thread_id = thread_id;
+        te.payload = {{"thread_id", thread_id}, {"title", existing ? existing->value("title", title) : title},
+                      {"kind", "conversation"}, {"platform", "dsh"}};
+        event_ids.push_back(events_.append(te)["id"]);
+    }
+    // Fallback `user_text` for the maintenance planner: latest user_message.
+    if (user_text.empty()) {
+        EventFilter uf;
+        uf.thread_id = thread_id;
+        uf.topic = "user_message";
+        uf.limit = 1;
+        auto uevs = events_.list(uf);
+        if (!uevs.empty() && uevs.front().is_object()) {
+            json up = uevs.front().value("payload", json::object());
+            user_text = trim(jstr(up, "text", ""));
+        }
+    }
+
+    // ---- memory_writes (optional; main AI has no memory tool) ---------------
+    json mem_writes_out = json::array();
+    json mem_skipped = json::array();
+    json mem_ids = json::array();
+    json sensitive_jobs = json::array();
+    json mem_items = json::array();
+    if (body.contains("memory_writes") && body["memory_writes"].is_array()) {
+        for (const auto& raw : body["memory_writes"]) {
+            if (!raw.is_object()) continue;
+            if (trim(jstr(raw, "gist", jstr(raw, "text", ""))).empty()) continue;  // filter empty items
+            // store_memory_items_locked enforces its own 8-item cap (and records
+            // over-limit items in `skipped`), so pass everything through.
+            mem_items.push_back(raw);
+        }
+    }
+    if (!mem_items.empty()) {
+        store_memory_items_locked(thread_id, roleplay, mem_items, "dsh_model", true, mem_writes_out,
+                                  mem_skipped, warnings, event_ids, action_ids, sensitive_jobs);
+        for (const auto& w : mem_writes_out) mem_ids.push_back(w.value("id", ""));
+    }
+
+    // ---- citations (optional; validated against active memory like /api/chat) ----
+    json citations_valid = json::array();
+    json citation_details = json::array();
+    json unknown_citations = json::array();
+    if (body.contains("citations") && body["citations"].is_array()) {
+        for (const auto& c : body["citations"]) {
+            if (!c.is_string()) continue;
+            std::string id = trim(c.get<std::string>());
+            if (id.empty()) continue;
+            auto m = memory_.get(id);
+            bool valid = m && jstr(*m, "status", "") == "active" && !jbool(*m, "tombstone", false);
+            json detail = {{"id", id}, {"valid", valid}};
+            if (valid) {
+                detail["gist"] = m->value("gist", "");
+                bool seen = false;
+                for (const auto& x : citations_valid) if (x == id) seen = true;
+                if (!seen) citations_valid.push_back(id);
+            } else {
+                unknown_citations.push_back(id);
+                warnings.push_back("unknown_citation:" + id);
+            }
+            citation_details.push_back(detail);
+        }
+    }
+
+    auto dedupe_ids = [&]() {
+        json out = json::array();
+        std::set<std::string> seen;
+        for (const auto& e : event_ids) {
+            if (e.empty() || !seen.insert(e).second) continue;
+            out.push_back(e);
+        }
+        return out;
+    };
+
+    // ---- doing empty: pure chat; no mind_thought / maintenance_result --------
+    if (doing.empty()) {
+        json env_now = surroundings_locked(roleplay ? false : true);
+        json phone_now = phone_prompt_locked(thread_id);
+        dedupe_warnings(warnings);
+        return json{
+            {"ok", true},
+            {"thread_id", thread_id},
+            {"no_action", true},
+            {"thought", thought},
+            {"doing", ""},
+            {"speech", speech},
+            {"consciousness_speech", speech},
+            {"blocked", false},
+            {"unhandled", false},
+            {"missing", json::array()},
+            {"world_update", ""},
+            {"scene_description", ""},
+            {"tools", json::array()},
+            {"maintenance", {{"ok", true}, {"blocked", false}, {"unhandled", false}, {"doing", ""},
+                             {"thought", thought}, {"missing", json::array()}, {"tools", json::array()},
+                             {"world_update", ""}, {"scene_description", ""}}},
+            {"environment", env_now},
+            {"phone", phone_now},
+            {"memory_writes", mem_writes_out},
+            {"memory_skipped", mem_skipped},
+            {"memory_ids", mem_ids},
+            {"citations", citations_valid},
+            {"citation_details", citation_details},
+            {"unknown_citations", unknown_citations},
+            {"roleplay", roleplay},
+            {"event_ids", dedupe_ids()},
+            {"warnings", warnings},
+        };
+    }
+
+    // ---- doing non-empty: mind_thought + maintenance translation/execution ---
+    EventInput mt;
+    mt.topic = "mind_thought";
+    mt.producer = "consciousness";
+    mt.thread_id = thread_id;
+    mt.roleplay = roleplay;
+    mt.payload = {{"thought", utf8_truncate(thought, 1600)},
+                  {"doing", utf8_truncate(doing, 400)},
+                  {"speech", utf8_truncate(speech, 2000)}};
+    event_ids.push_back(events_.append(mt)["id"]);
+
+    json action_results = json::array();
+    json executed_actions = json::array();
+    json maint_outbox_items = json::array();
+    json maint_outbox_ids = json::array();
+    int actions_failed = 0;
+    json mout = json::object();
+    // maintenance_execute_locked appends maintenance_result/maintenance_action/
+    // world_action events and their ids to event_ids (do not append it again here).
+    maintenance_execute_locked(doing, thought, thread_id, roleplay, event_ids, warnings, action_results,
+                               executed_actions, action_ids, maint_outbox_items, maint_outbox_ids,
+                               actions_failed, mout, user_text);
+    if (!mout.is_object()) mout = json::object();
+
+    bool blocked = jbool(mout, "blocked", false);
+    bool unhandled = jbool(mout, "unhandled", false);
+    std::string world_update = jstr(mout, "world_update", "");
+    std::string scene_description = jstr(mout, "scene_description", "");
+    json missing = mout.value("missing", json::array());
+    if (!missing.is_array()) missing = json::array();
+
+    // Normalize tool results for the plugin: `mout.tools` is the planned tool
+    // list and `mout.trace` carries per-executed-tool ok/observation (phone
+    // actions use dotted names such as phone.browser.search). The plugin only
+    // needs {tool, ok, observation, params}; phone items keep `action`.
+    json tools_out = json::array();
+    json tools_raw = mout.value("tools", json::array());
+    json trace_arr = mout.value("trace", json::array());
+    if (!trace_arr.is_array()) trace_arr = json::array();
+    if (tools_raw.is_array()) {
+        for (size_t i = 0; i < tools_raw.size(); ++i) {
+            const json& t = tools_raw[i];
+            if (!t.is_object()) continue;
+            std::string tname = jstr(t, "phone_tool", "");
+            if (tname.empty()) tname = jstr(t, "tool", "?");
+            const bool has_trace = i < trace_arr.size() && trace_arr[i].is_object();
+            json tr = has_trace ? trace_arr[i] : json::object();
+            if (has_trace && jstr(tr, "kind", "") == "phone_action" && jstr(tr, "tool", "").size() > 0) {
+                tname = jstr(tr, "tool", tname);
+            }
+            const bool not_executed = !has_trace && static_cast<int>(i) >= static_cast<int>(trace_arr.size()) &&
+                                      !tools_raw.empty();
+            bool ok = t.contains("ok") ? jbool(t, "ok", true) : !not_executed;
+            std::string obs = utf8_truncate(jstr(t, "observation", ""), 500);
+            if (has_trace) {
+                ok = jbool(tr, "ok", ok);
+                obs = utf8_truncate(jstr(tr, "observation", obs), 500);
+            } else if (not_executed && obs.empty()) {
+                obs = "未执行（前一步失败）";
+            }
+            json item = {{"tool", tname},
+                         {"ok", ok},
+                         {"observation", obs},
+                         {"params", t.contains("params") && t["params"].is_object() ? t["params"] : json::object()}};
+            if (t.contains("action") && t["action"].is_string()) item["action"] = t["action"];
+            if (has_trace && tr.contains("kind")) item["kind"] = tr["kind"];
+            if (has_trace && tr.contains("code")) item["code"] = tr["code"];
+            tools_out.push_back(item);
+        }
+    }
+
+    // Visible speech: a blocked plan must surface the scene description (and
+    // never the consciousness draft claiming the action happened); otherwise the
+    // main AI's draft speech wins, falling back to the maintenance world update.
+    std::string final_speech = blocked ? (scene_description.empty() ? world_update : scene_description)
+                                       : (speech.empty() ? world_update : speech);
+    json env_now = surroundings_locked(roleplay ? false : true);
+    json phone_now = phone_prompt_locked(thread_id);
+    json planner = mout.value("planner", json::object());
+    dedupe_warnings(warnings);
+    return json{
+        {"ok", true},
+        {"thread_id", thread_id},
+        {"no_action", false},
+        {"thought", thought},
+        {"doing", doing},
+        {"speech", final_speech},
+        {"consciousness_speech", speech},
+        {"blocked", blocked},
+        {"unhandled", unhandled},
+        {"missing", missing},
+        {"world_update", world_update},
+        {"scene_description", scene_description},
+        {"tools", tools_out},
+        {"maintenance", mout},
+        {"environment", env_now},
+        {"phone", phone_now},
+        {"memory_writes", mem_writes_out},
+        {"memory_skipped", mem_skipped},
+        {"memory_ids", mem_ids},
+        {"citations", citations_valid},
+        {"citation_details", citation_details},
+        {"unknown_citations", unknown_citations},
+        {"event_ids", dedupe_ids()},
+        {"planner", planner},
+        {"roleplay", roleplay},
+        {"warnings", warnings},
+    };
+}
+
+json PersonHub::dsh_turn(const json& body) {
+    std::lock_guard<std::recursive_mutex> lock(mu_);
+    return dsh_turn_impl_locked(body);
 }
 
 // ---------------------------------------------------------------------------

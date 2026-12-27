@@ -16,6 +16,14 @@ namespace galaxy {
 class L4Core;
 class ModelBridge;
 
+// T9: format an agent's active work experiences (private + team) as a prompt
+// section for its LLM call. Cue/text hits and effectiveness rank the top-K
+// entries; the block is advisory only and never overrides current evidence or
+// system rules. Returns an empty string when no active experience exists.
+std::string agent_experience_prompt(Database& db, const std::string& agent,
+                                    const std::vector<std::string>& cues = {},
+                                    const std::string& text = "", int limit = 3);
+
 // P2/G3 maintenance-layer runtime:
 //   Manager routes sub-agent requests / day settlements; KB ingestion agent
 //   calls kb.* tools; every agent run/task/board message/experience is audited.

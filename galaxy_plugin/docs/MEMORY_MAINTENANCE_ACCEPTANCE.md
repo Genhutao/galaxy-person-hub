@@ -126,3 +126,22 @@ python -m pytest tests/test_galaxy_plugin.py tests/test_layered_mind.py tests/te
 node --test tests/test_dsh_plugin.mjs
 python galaxy_plugin\scripts\package_zip.py
 ```
+
+## 9. 2026-12-27 更新（P0 零工具主 AI/维护层 AI 行动翻译 + P1 计划缺口）
+
+> 本文件 §1–§8 为 2026-12-25/26 阶段记录，其中 §7 的“LLM 评审/LLM planner 未接入、DSH 主对话未接记忆/精神/L4/KB、真实 DSH 面板未重测、经验未注入（LLM 版本可读经验）”等条目已被后续实现覆盖；以本节与 `PROJECT_MASTER_AUDIT.md` §0.1、`GALAXY_PLUGIN_ACCEPTANCE.md` §4.13 为准。
+
+### P0（已实现并真实部署实测）
+
+- **主 AI 零工具 + 维护层 LLM planner**：DSH 主 AI 不注册任何工具、只输出 `{thought,doing,speech,memory_writes?,citations?}`；维护层 `planner` 模型（第 10 个 agent）把 `doing` 翻译为线性工具计划（28 维护工具 + 22 Phone Runtime 动作），失败回退规则 planner；`/api/dsh/turn` 执行并写 `mind_thought`/`maintenance_result`/动作/记忆事件；`/api/dsh/prepare` 补 `daily/l4_core/mind/kb/last_maintenance`；`/api/dsh/observe` 首次触发 `on_turn_end`（L1/L2/L3/日切/待机/agent tick）、`mind.apply_time()`、`runtime.tick()`（去重）。真实隔离部署实测见 `GALAXY_PLUGIN_ACCEPTANCE.md` §4.13；测试：`test_planner_translation.py` 11、`test_dsh_zero_tool.py` 8、DSH 51。
+- **经验与 LLM 注入（P1，见下）**、`key_memory_ids`、Context L3 LLM 结果见后续小节（若尚未完成会在此如实标注）。
+- **真实 DSH 面板/宿主**：本机隔离部署（`I:\AI-myfish-2`，独立 profile + 真实 Edge/Playwright）已实测 DSH 主对话零工具闭环、面板「模型与 Agent」Planner 行、手机 App/模拟手机；此前“401 未重测”限制在隔离部署已绕过并验证。
+
+### P1（已实现，2026-12-27；`tests/test_p1_plan_gaps.py` 5 项 + 全量 216 passed）
+
+- **经验注入 LLM prompt**：`agent_experience_prompt`（`agent_runtime.cpp/.hpp`）注入 L4 三 reviewer、Manager 终审、`l4_curator`、`mind_curator`、`context_curator`（L2 LLM）与 `kb_ingestion`；`executor_archivist` 无 LLM 调用（仅落库/归档+写经验），无需 prompt。测试断言各 prompt 含对应种子经验。
+- **Manager LLM 终审**：显式分配 `manager` 时启用（通配 `*` 不改变旧规则流程）；3/3 后调用，输出 `approve`/`reject`；reject 写 `manager` 审计（`source:"llm"`/model）、`core_change_rejected`、manager 经验，不应用 core；approve 继续原子落库/观察期；失败/坏 JSON/无效 decision 回退规则（`manager_llm_fallback:true`），不卡审批链；评审者仍 fail-closed。Board Manager（AgentRuntime）也接 LLM（显式分配时）。
+- **L4 ↔ KB/memory `key_memory_ids` 双向链接（最小可靠实现）**：`mm_knowledge_cards.key_memory_ids_json`（旧库迁移）；`link_core_kb_locked()` 在 L4 apply 事务内运行：L4 行 `key_memory_ids` = 匹配 cues/title/key/person_ref 的 active memory ids（≤8）+ 匹配 KB 卡 ids（≤8）；KB 卡 `key_memory_ids` = 反向链接的 L4 行 ids（≤16）。边界：apply 时刷新（非实时触发）；子串 compact 匹配非语义；初始 core_self 无 cues 跳过。
+- **Context L3 LLM**：未加（仍规则聚合；计划允许规则/可选 LLM）；L2 LLM 已带 experience。
+- **测试**：`tests/test_p1_plan_gaps.py` **5 passed**（reviewer/manager 经验 + Manager LLM approve；Manager reject + bad-JSON fallback；L4 Curator LLM 经验/提案；Mind/Context L2 经验；L4↔KB/memory 双向链接）。全量 Python **216 passed**，selftest 14 组 ALL PASSED，DSH mock **51 passed**。
+- **已知**：Manager LLM 仅在显式分配 manager 模型时启用（避免旧规则测试/通配批次改变行为；面板可为 manager 单独选模型）；L4-KB 链接在 apply 时重算；如后续新增 memory/KB 卡需重链可触发一次 rollback/manual/apply 或后续加钩子。

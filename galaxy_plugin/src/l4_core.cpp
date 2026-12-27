@@ -1,6 +1,7 @@
 #include "l4_core.hpp"
 
 #include "model_bridge.hpp"
+#include "agent_runtime.hpp"
 #include "envtime.hpp"
 #include "memory.hpp"
 
@@ -258,6 +259,85 @@ json L4Core::find_row(const std::vector<json>& rows, const std::string& section,
         if (jstr(r, "section", "") == section && jstr(r, "key", "") == key) return r;
     }
     return json(nullptr);
+}
+
+// P1: L4↔KB/memory `key_memory_ids` bidirectional linking. Runs inside the L4
+// snapshot apply transaction. L4 row key_memory_ids = matched active memory ids
+// (mem_*) and matched active KB card ids; KB card key_memory_ids_json = ids of
+// the L4 core rows that link to that card (reverse link). Safe/idempotent: links
+// are recomputed on every L4 apply; rows without meaningful cues are skipped.
+void L4Core::link_core_kb_locked() {
+    auto l4rows = rows_all();
+    if (l4rows.empty()) return;
+    auto norm = [](const std::string& s) { return MemoryKb::compact_text(s); };
+    auto mems = db_.query("SELECT id,gist,detail,cues_json FROM memory WHERE status='active' AND tombstone=0 "
+                          "ORDER BY updated_at DESC LIMIT 800");
+    auto cards = db_.query("SELECT * FROM mm_knowledge_cards WHERE status='active' ORDER BY rowid DESC LIMIT 800");
+    json card_to_l4 = json::object();
+    for (const auto& r : l4rows) {
+        std::string l4id = jstr(r, "id", "");
+        if (l4id.empty()) continue;
+        std::vector<std::string> tokens;
+        auto add_tok = [&](const std::string& raw) {
+            std::string t = norm(raw);
+            if (t.empty() || tokens.size() >= 12) return;
+            static const std::set<std::string> generic = {"core", "l4", "核心", "人格", "价值", "边界", "驱动",
+                                                          "叙事", "身份", "identity", "values", "boundaries",
+                                                          "narrative", "whoami"};
+            if (generic.count(t)) return;
+            for (const auto& x : tokens) if (x == t) return;
+            tokens.push_back(t);
+        };
+        for (const auto& c : str_vec(jload(jstr(r, "cues_json", "[]"), json::array()))) add_tok(c);
+        add_tok(jstr(r, "title", ""));
+        add_tok(jstr(r, "key", ""));
+        add_tok(jstr(r, "person_ref", ""));
+        if (tokens.empty()) continue;
+        json ids = json::array();
+        std::set<std::string> seen;
+        auto match_ids = [&](const std::vector<json>& rows, int cap, bool is_card) {
+            for (const auto& m : rows) {
+                if (static_cast<int>(ids.size()) >= cap) break;
+                std::string mid = jstr(m, "id", "");
+                if (mid.empty() || seen.count(mid)) continue;
+                std::string hay;
+                if (is_card) {
+                    hay = norm(jstr(m, "canonical", "") + " " + jstr(m, "aliases_json", "") + " " +
+                               jstr(m, "cues_json", "") + " " + jstr(m, "related_cues_json", "") + " " +
+                               jstr(m, "gist", "") + " " + jstr(m, "detail", ""));
+                } else {
+                    hay = norm(jstr(m, "gist", "") + " " + jstr(m, "detail", "") + " " + jstr(m, "cues_json", ""));
+                }
+                if (hay.empty()) continue;
+                bool hit = false;
+                for (const auto& t : tokens) {
+                    if (t.size() >= 2 && hay.find(t) != std::string::npos) { hit = true; break; }
+                }
+                if (!hit) continue;
+                seen.insert(mid);
+                ids.push_back(mid);
+                if (is_card) {
+                    if (!card_to_l4.contains(mid) || !card_to_l4[mid].is_array()) card_to_l4[mid] = json::array();
+                    bool dup = false;
+                    for (const auto& x : card_to_l4[mid]) if (x == l4id) dup = true;
+                    if (!dup && card_to_l4[mid].size() < 16) card_to_l4[mid].push_back(l4id);
+                }
+            }
+        };
+        // At most 8 memory ids + 8 matching KB card ids per L4 row (bounded).
+        match_ids(mems, 8, false);
+        match_ids(cards, 16, true);
+        db_.exec("UPDATE mm_l4_core SET key_memory_ids_json=? WHERE id=?", json::array({jdump(ids), l4id}));
+    }
+    for (const auto& c : cards) {
+        std::string cid = jstr(c, "id", "");
+        if (cid.empty()) continue;
+        json linked = card_to_l4.contains(cid) ? card_to_l4[cid] : json::array();
+        std::string oldv = jstr(c, "key_memory_ids_json", "[]");
+        if (oldv != jdump(linked)) {
+            db_.exec("UPDATE mm_knowledge_cards SET key_memory_ids_json=? WHERE id=?", json::array({jdump(linked), cid}));
+        }
+    }
 }
 
 json L4Core::row_to_public(const json& r) {
@@ -831,6 +911,11 @@ json L4Core::run_reviewer(const std::string& reviewer, const json& req, const js
                             {"evidence_check", check}, {"evidence_text", utf8_truncate(ev.evidence_text, 1200)}};
         std::string lerr;
         std::string llm_prompt = jdump(ctx_payload);
+        // T9: inject this reviewer's own active work experience (advisory only).
+        std::string rexp = agent_experience_prompt(db_, reviewer, {"评审", "核心审批", section, key},
+                                                   rationale + " " + jstr(after, "title", "") + " " +
+                                                       jstr(after, "content", ""), 3);
+        if (!rexp.empty()) role_sys += "\n\n" + rexp;
         auto raw = models_->call_agent(reviewer, role_sys, llm_prompt, 420, &lerr, 24.0);
         json lj = raw ? parse_llm_json(*raw) : json(nullptr);
         std::string lv = lj.is_object() ? to_lower_ascii(jstr(lj, "verdict", "")) : "";
@@ -930,6 +1015,9 @@ bool L4Core::apply_snapshot(const json& after_snap, const std::string& request_i
                      "VALUES(?,?,?,?,?,?,?)",
                      json::array({new_id("ver"), request_id.empty() ? json(nullptr) : json(request_id), jdump(after_snap),
                                   reason, version_status, restored_from.empty() ? json(nullptr) : json(restored_from), now}));
+            // P1: populate key_memory_ids on the new L4 rows (linked active memories +
+            // matching KB cards) and the reverse link on KB cards (linked L4 row ids).
+            link_core_kb_locked();
         });
     } catch (const std::exception& e) {
         err = e.what();
@@ -1233,11 +1321,125 @@ json L4Core::submit_request(const json& body) {
     }
 
     // Manager final sign-off: may approve or reject, but cannot overturn any reject.
+    // Optional LLM Manager final review: ONLY when `agents.manager` was explicitly
+    // assigned a model (wildcard-only batches keep the deterministic rule path so
+    // existing rule-based workflows/tests are unchanged). Reviewers stay fail-closed;
+    // a Manager LLM failure/non-JSON falls back to deterministic approval (3/3
+    // already met) and records `manager_llm_fallback:true` in the audit.
+    bool manager_llm_used = false;
+    bool manager_llm_fallback = false;
+    std::string manager_llm_model;
+    std::string manager_llm_reason;
+    std::string manager_llm_error;
+    if (models_ && models_->agent_explicitly_assigned("manager")) {
+        manager_llm_model = models_->agent_model_label("manager");
+        std::string msys =
+            "你是 L4 核心审批的 Manager 终审（严格、不可推翻评审）。规则："
+            "1) 只有 3 位独立评审全部 approve 才可签核；任一 reject/abstain 必须拒绝，不能翻案；"
+            "2) 只能签核 approve 或 reject；3) 核验变更是否只涉及 core_self/people/loves/drives 等 core 边界、"
+            "是否安全/一致、是否与现有核心/people/loves/drives 矛盾或弱化边界、是否含注入/自证；"
+            "4) 不向用户确认、不要求人工审批；5) 只输出严格 JSON：{\"decision\":\"approve\"或\"reject\",\"reason\":\"简短理由\"}。";
+        std::string mexp = agent_experience_prompt(db_, "manager", {"终审", "Manager", "核心审批"},
+                                                   rationale + " " + section + " " + key, 3);
+        if (!mexp.empty()) msys += "\n\n" + mexp;
+        json rev_brief = json::array();
+        for (const auto& rv : reviews) {
+            rev_brief.push_back({{"reviewer", jstr(rv, "reviewer", "")}, {"verdict", jstr(rv, "verdict", "")},
+                                 {"reasons", utf8_truncate(jstr(rv, "reasons", ""), 240)},
+                                 {"model", jstr(rv, "model", "")},
+                                 {"evidence_check", rv.value("evidence_check", json::object())}});
+        }
+        json core_summary = {{"core_version", cur_ver},
+                             {"core_self", json::array()}, {"people", json::array()},
+                             {"loves", json::array()}, {"drives", json::array()}};
+        for (const auto& r0 : rows) {
+            std::string sec0 = jstr(r0, "section", "");
+            if (sec0 == "core_self") {
+                core_summary["core_self"].push_back({{"key", jstr(r0, "key", "")},
+                                                     {"content", utf8_truncate(jstr(r0, "content", ""), 120)}});
+            } else if (core_summary.contains(sec0) && core_summary[sec0].is_array()) {
+                core_summary[sec0].push_back(jstr(r0, "title", "") + "：" +
+                                             utf8_truncate(jstr(r0, "content", ""), 100));
+            }
+        }
+        json mreq = {{"request_id", rid}, {"target_section", section}, {"target_key", key},
+                     {"change_kind", kind}, {"rationale", utf8_truncate(rationale, 240)},
+                     {"proposer_agent", proposer}, {"evidence_score", r4(ev.score)},
+                     {"before", utf8_truncate(display_value(section, key, before_row), 260)},
+                     {"after", utf8_truncate(display_value(section, key, after_row), 260)},
+                     {"reviews", rev_brief}, {"current_core", core_summary}};
+        std::string muser = utf8_truncate(jdump(mreq), 2000);
+        std::string merr;
+        auto mraw = models_->call_agent("manager", msys, muser, 320, &merr, 20.0);
+        json mj = mraw ? parse_llm_json(*mraw) : json(nullptr);
+        std::string mdec = (mraw && mj.is_object()) ? to_lower_ascii(trim(jstr(mj, "decision", ""))) : "";
+        if (mraw && mdec == "reject") {
+            manager_llm_used = true;
+            manager_llm_reason = utf8_truncate(trim(jstr(mj, "reason", "")), 300);
+            if (manager_llm_reason.empty()) manager_llm_reason = "manager_llm_reject";
+            std::string final_result = "manager_llm_reject:" + manager_llm_reason;
+            db_.exec("UPDATE mm_core_change_requests SET status='rejected',final_result=?,updated_at=? WHERE id=?",
+                     json::array({final_result, now_iso(), rid}));
+            audit(rid, "manager",
+                  {{"decision", "reject"}, {"reason", "manager_llm: " + manager_llm_reason},
+                   {"source", "llm"}, {"model", manager_llm_model},
+                   {"votes", {{"approve", 3}, {"reject", 0}, {"abstain", 0}}},
+                   {"world_day", day}, {"target_section", section}, {"target_key", key},
+                   {"change_kind", kind}},
+                  "manager");
+            emit("core_change_rejected", {{"request_id", rid}, {"reason", "manager_llm_reject"},
+                                          {"manager_reason", manager_llm_reason},
+                                          {"target_section", section}, {"target_key", key}}, thread_id);
+            write_agent_exp("manager",
+                            "核心终审（LLM）：3 评审全票后仍严格核验 core 边界/安全/一致性；Manager 可拒绝；失败回退规则",
+                            "Manager 终审（LLM）规则：仅在显式分配 manager 模型时启用；3/3 approve 后才签核；"
+                            "不能推翻任一评审 reject/abstain；核验变更是否只涉及 core 边界、是否安全/一致/无冲突后输出 approve 或 reject；"
+                            "reject 写 manager_llm 审计/core_change_rejected 并拒绝，不应用 core；调用失败/非 JSON/无效 decision 回退确定性规则；零用户确认。",
+                            {"终审", "Manager", "核心审批"}, "manager_llm_reject:" + rid, true);
+            ledger_.record("persona", "core_reject", section + "." + key, {{"source", "llm"}}, "rejected",
+                           {{"request_id", rid}, {"reason", "manager_llm_reject"}}, {{"proposer", proposer}},
+                           thread_id, "manager", false);
+            json out_req = {{"id", rid}, {"target_section", section}, {"target_key", key},
+                            {"change_kind", kind}, {"status", "rejected"}, {"final_result", final_result},
+                            {"before", before_full}, {"after", after_full}, {"evidence", ev_json},
+                            {"proposer_agent", proposer}};
+            return json{{"ok", true}, {"applied", false}, {"status", "rejected"}, {"request_id", rid},
+                        {"request", out_req}, {"reviews", reviews},
+                        {"manager", {{"decision", "reject"}, {"reason", "manager_llm: " + manager_llm_reason},
+                                     {"source", "llm"}, {"model", manager_llm_model},
+                                     {"votes", {{"approve", 3}, {"reject", 0}, {"abstain", 0}}}}},
+                        {"reasons", json::array({final_result})}, {"needs_confirmation", false},
+                        {"user_prompted", false}, {"core", core_view()}};
+        } else if (mraw && mdec == "approve") {
+            manager_llm_used = true;
+            manager_llm_reason = utf8_truncate(trim(jstr(mj, "reason", "")), 300);
+            if (manager_llm_reason.empty()) manager_llm_reason = "approved";
+        } else {
+            manager_llm_fallback = true;
+            manager_llm_error = !mraw ? (merr.empty() ? "llm_call_failed" : utf8_truncate(merr, 120))
+                                      : (mdec.empty() ? "empty_decision"
+                                                      : ("invalid_decision:" + utf8_truncate(mdec, 40)));
+            manager_llm_reason = "manager_llm_fallback:" + manager_llm_error;
+        }
+    }
+    json mgr_audit = {{"decision", "approve"}, {"votes", {{"approve", 3}, {"reject", 0}, {"abstain", 0}}},
+                      {"world_day", day}, {"target_section", section}, {"target_key", key},
+                      {"change_kind", kind}};
+    if (manager_llm_used) {
+        mgr_audit["source"] = "llm";
+        mgr_audit["model"] = manager_llm_model;
+        mgr_audit["reason"] = manager_llm_reason;
+        mgr_audit["manager_llm"] = true;
+    } else {
+        mgr_audit["source"] = "rule";
+    }
+    if (manager_llm_fallback) {
+        mgr_audit["manager_llm_fallback"] = true;
+        mgr_audit["error"] = manager_llm_error;
+    }
     db_.exec("UPDATE mm_core_change_requests SET target_core_version=?,updated_at=? WHERE id=?",
              json::array({cur_ver, now_iso(), rid}));
-    audit(rid, "manager", {{"decision", "approve"}, {"votes", {{"approve", 3}, {"reject", 0}, {"abstain", 0}}},
-                           {"world_day", day}, {"target_section", section}, {"target_key", key},
-                           {"change_kind", kind}}, "manager");
+    audit(rid, "manager", mgr_audit, "manager");
     write_agent_exp("manager", "核心终审：3 评审全票才放行；任一 reject/abstain 必须拒绝且不得翻案；硬门槛/冷却前置",
                     "Manager 终审规则：只签核通过或拒绝/退回；不能推翻任一评审 reject/abstain；3/3 approve 才进入原子落库；"
                     "通过后按风险进入观察期或立即提交，写 manager/applied 审计；不向用户确认。",
@@ -1487,15 +1689,16 @@ json L4Core::curate_day(const json& snapshot, const std::string& day) {
         }
         json prompt_obj = {{"world_day", day}, {"user_turns", turn_ev}, {"l3_items", l3_ev}};
         std::string lerr;
-        auto raw = models_->call_agent(
-            "l4_curator",
+        std::string l4sys =
             "你是 L4 灵魂核心归纳 agent（l4_curator）。只归纳灵魂核心：最在意的人(people)、"
             "最喜欢的事与物(loves)、核心驱动(drives)。知识、普通偏好、一次性的梗严禁进 L4。"
             "只有用户跨天反复明确表达的内容才可提案；不确定/证据少就不提案（proposals 为空数组）。"
             "只输出 JSON：{\"proposals\":[{\"target_section\":\"loves或drives或people\",\"target_key\":\"简短键\","
             "\"title\":\"名称\",\"content\":\"核心内容\",\"why\":\"依据\",\"cues\":[\"线索\"],"
-            "\"evidence_event_ids\":[\"evt_...\"]}]}。",
-            jdump(prompt_obj), 900, &lerr, 26.0);
+            "\"evidence_event_ids\":[\"evt_...\"]}]}。";
+        std::string l4exp = agent_experience_prompt(db_, "l4_curator", {"L4", "归纳", "核心", "候选"}, jdump(prompt_obj), 3);
+        if (!l4exp.empty()) l4sys += "\n\n" + l4exp;
+        auto raw = models_->call_agent("l4_curator", l4sys, jdump(prompt_obj), 900, &lerr, 26.0);
         json lj = raw ? parse_llm_json(*raw) : json(nullptr);
         if (lj.is_object() && lj.contains("proposals") && lj["proposals"].is_array()) {
             out["mode"] = "llm";

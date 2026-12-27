@@ -63,7 +63,7 @@ ModelBridge::ModelBridge(Database& db) : db_(db) {}
 const std::vector<std::string>& ModelBridge::agent_names() {
     static const std::vector<std::string> names = {
         "manager", "context_curator", "kb_ingestion", "l4_curator", "mind_curator",
-        "reviewer_evidence", "reviewer_logic", "reviewer_safety", "executor_archivist"};
+        "reviewer_evidence", "reviewer_logic", "reviewer_safety", "executor_archivist", "planner"};
     return names;
 }
 
@@ -128,6 +128,11 @@ json ModelBridge::set(const json& body) {
         if (body["main"].contains("reasoning_effort")) m["reasoning_effort"] = normalize_effort(jstr(body["main"], "reasoning_effort", ""));
         cur["main"] = m;
     }
+    // Track which agents were assigned directly (per-agent entry with a model).
+    // Stored separately so GET /api/model-assignments keeps its existing shape.
+    json explicit_meta = envtime::kv_get(db_, "model_assignments_explicit").value_or(json::object());
+    if (!explicit_meta.is_object()) explicit_meta = json::object();
+    if (!explicit_meta.contains("agents") || !explicit_meta["agents"].is_object()) explicit_meta["agents"] = json::object();
     if (body.is_object() && body.contains("agents") && body["agents"].is_object()) {
         // Wildcard "*" applies batch fields to all agents first; per-agent keys override.
         auto apply_entry = [&](const std::string& name, const json& patch) {
@@ -147,8 +152,13 @@ json ModelBridge::set(const json& body) {
         }
         for (auto it = body["agents"].begin(); it != body["agents"].end(); ++it) {
             if (it.key() == "*") continue;
+            if (std::find(agent_names().begin(), agent_names().end(), it.key()) == agent_names().end()) continue;
             apply_entry(it.key(), it.value());
+            if (it.value().is_object() && it.value().contains("model")) {
+                explicit_meta["agents"][it.key()] = !trim_str(jstr(cur["agents"][it.key()], "model", "")).empty();
+            }
         }
+        envtime::kv_set(db_, "model_assignments_explicit", explicit_meta);
     }
     envtime::kv_set(db_, "model_assignments", cur);
     return get();
@@ -191,6 +201,33 @@ bool ModelBridge::agent_llm_enabled(const std::string& agent) const {
     auto it = g["agents"].find(agent);
     if (it == g["agents"].end()) return false;
     return !trim_str(jstr(*it, "model", "")).empty();
+}
+
+bool ModelBridge::agent_explicitly_assigned(const std::string& agent) const {
+    if (!agent_llm_enabled(agent)) return false;
+    json meta = envtime::kv_get(db_, "model_assignments_explicit").value_or(json::object());
+    if (meta.is_object() && meta.contains("agents") && meta["agents"].is_object() &&
+        meta["agents"].contains(agent) && meta["agents"][agent].is_boolean()) {
+        return meta["agents"][agent].get<bool>();
+    }
+    // Legacy data written before explicit tracking: a wildcard-only batch gives
+    // every agent the same provider+model, anything else is a direct assignment.
+    json stored = envtime::kv_get(db_, "model_assignments").value_or(json::object());
+    json ag = stored.is_object() ? stored.value("agents", json::object()) : json::object();
+    if (!ag.is_object() || !ag.contains(agent) || !ag[agent].is_object()) return false;
+    std::string m = trim_str(jstr(ag[agent], "model", ""));
+    std::string p = trim_str(jstr(ag[agent], "provider", ""));
+    if (m.empty()) return false;
+    int non_empty = 0, same = 0;
+    for (const auto& a : agent_names()) {
+        if (!ag.contains(a) || !ag[a].is_object()) continue;
+        std::string am = trim_str(jstr(ag[a], "model", ""));
+        if (am.empty()) continue;
+        ++non_empty;
+        if (am == m && trim_str(jstr(ag[a], "provider", "")) == p) ++same;
+    }
+    bool wildcard_only = non_empty >= static_cast<int>(agent_names().size()) && same == non_empty;
+    return !wildcard_only;
 }
 
 std::string ModelBridge::agent_model_label(const std::string& agent) const {

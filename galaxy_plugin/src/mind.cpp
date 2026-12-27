@@ -1,6 +1,7 @@
 #include "mind.hpp"
 
 #include "model_bridge.hpp"
+#include "agent_runtime.hpp"
 #include "envtime.hpp"
 
 #include <algorithm>
@@ -539,13 +540,13 @@ json MindEngine::run_hourly_bucket(const std::string& bucket, json& st, double& 
         std::string merr;
         json st_view = {{"energy", e}, {"focus", f}, {"irritability", ir}, {"visual_clarity", cl},
                         {"intoxication", ix}, {"hour", hour}, {"sleep_debt", r4(debt)}};
-        auto raw = models_->call_agent(
-            "mind_curator",
-            "你是心智/情绪调理 agent（mind_curator）。基于当前状态与小时环境，给出微小的情绪/精力微调。"
+        std::string msys = "你是心智/情绪调理 agent（mind_curator）。基于当前状态与小时环境，给出微小的情绪/精力微调。"
             "只输出 JSON：{\"energy\":数值,\"focus\":数值,\"irritability\":数值,\"visual_clarity\":数值,"
             "\"labels\":[\"简短中文状态词\"]}。每项 delta 必须在 -2 到 2 之间（不得超界），labels 0-3 个。"
-            "只调表现/配额状态，不碰安全底线，不向用户发问。",
-            jdump(st_view), 260, &merr, 16.0);
+            "只调表现/配额状态，不碰安全底线，不向用户发问。";
+        std::string mexp = agent_experience_prompt(db_, "mind_curator", {"心智", "情绪", "调理", "状态"}, jdump(st_view), 3);
+        if (!mexp.empty()) msys += "\n\n" + mexp;
+        auto raw = models_->call_agent("mind_curator", msys, jdump(st_view), 260, &merr, 16.0);
         json mj = raw ? parse_llm_json(*raw) : json(nullptr);
         if (mj.is_object()) {
             mind_model = models_->agent_model_label("mind_curator");

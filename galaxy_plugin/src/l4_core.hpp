@@ -120,6 +120,8 @@ private:
                          const std::vector<std::string>& cues, const std::string& trigger, bool success);
     std::string emit(const std::string& topic, const json& payload, const std::string& thread_id = "");
     json row_to_public(const json& r);
+    // P3/P1: refresh L4 ↔ memory/KB key_memory_ids links after an L4 snapshot apply.
+    void link_core_kb_locked();
 };
 
 }  // namespace galaxy

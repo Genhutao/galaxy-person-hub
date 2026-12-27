@@ -88,7 +88,10 @@ PersonHub::PersonHub(Config cfg)
     mind_.set_model_bridge(&models_);
     tiers_.set_l2_llm([this](const std::string& sys, const std::string& user) {
         std::string err;
-        return models_.call_agent("context_curator", sys, user, 120, &err, 18.0);
+        std::string s = sys;
+        std::string es = agent_experience_prompt(db_, "context_curator", {"上下文", "摘要", "L2"}, user, 3);
+        if (!es.empty()) s += "\n\n" + es;
+        return models_.call_agent("context_curator", s, user, 120, &err, 18.0);
     });
 }
 

@@ -4,6 +4,19 @@
 > 第二轮扩展：**世界时间（模拟时钟）+ 网络同步天气 + 睡眠待机循环**（睡着后维护层待机到早上，可能因打雷/手机响/失眠概率性醒来），以及**角色扮演分层模拟不改世界**。
 > 实现：`src/maintenance.cpp`、`src/envtime.cpp`、`prompt.cpp`、`hub_chat.cpp`、DSH、Web UI；验收数据见 `GALAXY_PLUGIN_ACCEPTANCE.md` §4.10/§4.11。
 
+## 0. 当前实现更新（2026-12-27；优先于下文旧描述）
+
+- **主 AI 真正零工具**：用户硬性要求“不给主 AI 任何工具能力；所有工具调用全靠维护层 AI 根据主 AI 的动作意图翻译”已落地。
+  * DSH 隔离 profile 默认 `zeroToolMainAI: true`：插件不注册任何 `galaxy_*` 工具；`galaxy` preset（默认）及被覆盖的 `standard/ptc/minimal/cordis` 只挂 `persona` + `compaction`，无模型工具；`llm/stream` 再以 `tools` 空调用主模型兜底。旧 24/12 工具面仅在显式 `zeroToolMainAI:false` 时保留（兼容测试）。
+  * 主 AI 只输出 JSON：`{"thought","doing","speech","memory_writes"?,"citations"?,"internal_notes"?}`；`doing` 为自然语言动作意图；禁止 `tool_calls/actions/outbox/state_updates`。
+- **维护层 AI 行动翻译（planner）**：`ModelBridge` 新增 `planner` 角色；`/api/dsh/turn`（以及 layered `/api/chat`、`/api/maintenance/act`）将 `doing` 交给 planner LLM → 严格 JSON 线性工具计划 → 白名单执行（28 个维护工具 + Phone Runtime 22 个动作：browser/bili/qq/...）。planner 未配置/失败/坏 JSON 回退关键词规则 planner；roleplay 始终规则模拟。工具调用、连续性 precheck、世界/手机/时间/事件/账本/睡眠待机仍全部由 C++ 维护层负责；planner 不含 `advance_time/sync_weather/set_clock`（调试直调保留）。
+- **DSH 多轮闭环**：插件 `llm/stream` 拦截主请求 → 主 AI 零工具（可按 `model-assignments.main` 覆盖 provider/model/effort）→ 解析 JSON → `doing`/`memory_writes` 非空则 `POST /api/dsh/turn` → 维护层观测（`world_update`、工具结果、手机屏幕行、blocked 场景/缺失步骤）作为**数据**回灌主 AI → 下一轮 `doing` 或最终 `speech`，最多 `maxMaintenanceRounds`（默认 4）；最后只流出干净文本。手机/浏览器/B站多步探索（搜索→10 标题→点开→第 1 屏→下滑一屏→…）由主 AI 每轮选择、维护层 planner 翻译执行。
+- **提示词装配时序**：DSH 先 `systemPrompt.assemble` 再 `agent/pre-step` 且 `user/message` 在组装后才落 session；插件监听 `agent/inbox/claimed` 记住当前用户消息，在 `system-prompt/assemble` 先 prepare 当前轮并刷新 `galaxy-person` 段，`agent/pre-step` 以 pending 标记跳过重复 prepare。修复：首轮无提示、后续轮滞后一轮、重复 user_message。
+- **DSH 记忆/精神/L4/KB 接线**：`dsh_prepare` 填充并返回 `daily/l4_core/mind/kb/last_maintenance`；DSH prompt 新增 `【灵魂核心（L4·永驻）】`、`【精神状态】`、`【知识库检索】`、`【当日上下文（L1/L2/L3）】`、`【上一轮维护层结果】`；held 手机渲染 App/屏幕标题/≤6 行屏幕内容。`dsh_observe` 首次落库后触发 `runtime_.on_turn_end`（L1/L2/L3/日切/待机/agent tick）、`mind_.apply_time()`、`runtime_.tick()`（去重）；`/api/dsh/turn` 不写 `assistant_message`。
+- **手机/浏览器/B站**：维护层 planner 通过 Phone Runtime `/act`（`actor:"maintenance"`）执行；`phone_action` HTTP 期间释放 Hub 递归锁（否则 sidecar 回调 `/api/phone` 会被同一锁阻塞而误判 `phone_not_held`）；动作后 sidecar 立即同步屏幕到 Hub。未拿手机仍由 Hub held 门控；planner 可先 `take_phone`。
+- **模型分配**：`main` + 10 个 agent（含 `planner`）可在面板选择当前模型列表模型/思考强度；`main.mode='model'` 在 `llm/stream` 生效（失败回退 DSH 模型）；环境/运行时重置保留模型分配。
+- **测试**：C++ `test_planner_translation.py`（11）、`test_dsh_zero_tool.py`（8）、`test_p1_plan_gaps.py`；DSH mock 51 项；真实隔离部署中已用真实模型 + planner + Phone Runtime 实测“手机浏览器搜索→点开第 1 条→看首屏→下滑一屏”与睡眠连续性。下文 §1–§8 保留原设计描述；凡与本节冲突处以本节为准。
+
 ## 1. 结论：现在有哪几层
 
 | 层 | 承担者 | 有没有工具 | 输出/职责 |

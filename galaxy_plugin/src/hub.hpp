@@ -229,6 +229,10 @@ public:
 
     // dsh bridge
     json dsh_prepare(const json& body);
+    // Zero-tool main AI turn: translate the main AI's `doing` intent through the
+    // maintenance layer (LLM planner when assigned, rule planner fallback) and
+    // execute it; store optional `memory_writes`; never writes assistant_message.
+    json dsh_turn(const json& body);
     json dsh_observe(const json& body);
 
     // local worker
@@ -312,7 +316,8 @@ private:
                                     json& action_results, json& executed_actions,
                                     std::vector<std::string>& action_ids,
                                     json& outbox_items, json& outbox_ids,
-                                    int& actions_failed, json& maintenance_out);
+                                    int& actions_failed, json& maintenance_out,
+                                    const std::string& user_text = "");
     json history_from_thread(const std::string& thread_id, bool roleplay, const std::string& exclude_event_id = "");
     json normalize_role_input(const json& raw);
     json store_prompt_locked(const CompiledPrompt& compiled, const std::string& provider, const std::string& thread_id,
@@ -329,6 +334,7 @@ private:
     json chat_impl_locked(const ChatParams& p);
     json context_impl_locked(const json& body, bool ensure_thread);
     json dsh_prepare_impl_locked(const json& body);
+    json dsh_turn_impl_locked(const json& body);
     json dsh_observe_impl_locked(const json& body);
     json local_worker_run_locked(const json& body);
     json self_core_locked();

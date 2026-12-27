@@ -1176,7 +1176,7 @@ window.__ModuleLoader__.load({
                 h(Badge, { tone: 'warn' }, '无内置 3D 渲染器'),
                 h('button', { type: 'button', className: 'sm', onClick: poll.reload }, '刷新扩展'))),
             h('div', { className: 'gp-banner info' },
-              h('span', { className: 'gp-grow' }, '本面板只展示状态、时间河与世界模型，不含内置 3D 渲染器。3D / 具身 / 外部世界适配器可通过 POST /api/ext/world 接入（GET /api/extensions 列出全部钩子）；DSH 模型侧可调用 galaxy_ext_world 工具。')),
+              h('span', { className: 'gp-grow' }, '本面板只展示状态、时间河与世界模型，不含内置 3D 渲染器。3D / 具身 / 外部世界适配器可通过 POST /api/ext/world 接入（GET /api/extensions 列出全部钩子）；外部世界动作由维护层 AI 经 galaxy_ext_world 钩子执行（主 AI 零工具）。')),
             h('div', { className: 'gp-col' },
               h('h3', null, 'POST /api/ext/world'),
               h('p', { className: 'gp-muted gp-preline' }, 'kind=observation / state：提交外部观察或状态（写 world_observed，observation 可入世界观察）；kind=action + executed:false（默认）：经内置世界执行器并记账；kind=action + executed:true：适配器上报“已在外界执行”（只记账/观察，不改内置房间）。'),
@@ -2831,6 +2831,7 @@ window.__ModuleLoader__.load({
     // -----------------------------------------------------------------------
 
     const MAINT_AGENT_INFO = [
+      { id: 'planner', name: 'Planner 行动翻译', desc: '维护层 AI：把主 AI 的自然语言 doing 意图翻译成世界/手机/浏览器/B站/QQ 工具调用并执行（LLM 主路径，规则降级）' },
       { id: 'manager', name: 'Manager 总管理', desc: '评判留言板请求、派发子 agent、日切派单与经验晋升' },
       { id: 'context_curator', name: 'Context 上下文维护', desc: 'L1 窗口、L2 一句话摘要生成/优化、L3 当日层整理' },
       { id: 'kb_ingestion', name: 'KB 知识归纳', desc: '从 L2/L3/请求提炼知识卡与线索关系，调 KB 工具入库' },
@@ -3034,7 +3035,7 @@ window.__ModuleLoader__.load({
       return h('div', { className: 'gp-tab' },
         h(Notice, { notice }),
         h('div', { className: 'gp-banner info' },
-          h('span', { className: 'gp-grow' }, `模型下拉列表来自当前 DSH 已加载的模型目录（共 ${asArray(catalog && catalog.models).length} 个可选模型，按 provider 分组）。指定模型后由 DSH Host 桥接发起调用，不需要另填 API Key；主模型连接失败会自动回退原有上游/Mock，维护 agent 调用失败自动回退规则（评审员模型不可用则 fail-closed 不放行）。`)),
+          h('span', { className: 'gp-grow' }, `模型下拉列表来自当前 DSH 已加载的模型目录（共 ${asArray(catalog && catalog.models).length} 个可选模型，按 provider 分组）。指定模型后由 DSH Host 桥接发起调用，不需要另填 API Key。主 AI 是「零工具」主对话：不注册也不调用任何工具，只输出 thought/doing/speech；所有世界/手机/浏览器/B站/QQ 工具调用都由维护层 AI（Planner 行动翻译）根据主 AI 的 doing 意图翻译并执行。主模型分配在 DSH 主对话（llm/stream 拦截路径）生效；主模型连接失败会自动回退原有上游/Mock，维护 agent 调用失败自动回退规则（评审员模型不可用则 fail-closed 不放行）。`)),
         catError ? h('div', { className: 'gp-banner warn' },
           h('span', { className: 'gp-grow' }, `暂未读取到 DSH 模型目录（${catError}）。仍可手动输入模型标识（如 deepseek-official::deepseek-flash），或在下方直接使用默认值。`),
           h('button', { type: 'button', className: 'sm', onClick: () => void loadAll() }, '重试读取模型列表')) : null,
@@ -3044,7 +3045,7 @@ window.__ModuleLoader__.load({
             h('div', { className: 'gp-cardhead' },
               h('div', { className: 'gp-cardtitle' }, '主 AI（主对话 / 回应模型）'),
               h(Badge, { tone: mainMode === 'model' ? 'ok' : 'info' }, mainMode === 'model' ? '指定模型' : '默认路由')),
-            h('p', { className: 'gp-muted' }, '默认路由跟随 Hub 的上游模型配置或自动路由；选择「从当前模型列表指定」后，Hub 的 /api/chat 主对话（包括 DSH 桥接 prepare）会优先使用所选模型。'),
+            h('p', { className: 'gp-muted' }, '默认路由跟随 Hub 的上游模型配置或自动路由；选择「从当前模型列表指定」后，DSH 主对话（llm/stream 拦截路径）与 Hub 的 /api/chat 会优先使用所选模型。主 AI 零工具，所有工具由维护层 AI（Planner 行动翻译）根据 doing 意图翻译执行。'),
             h('div', { className: 'gp-form' },
               h(Field, { label: '使用方式' },
                 h('select', { value: mainMode, onChange: (event) => setMainMode(event.target.value) },
@@ -3082,7 +3083,7 @@ window.__ModuleLoader__.load({
           h('div', { className: 'gp-cardhead' },
             h('div', null,
               h('div', { className: 'gp-cardtitle' }, '维护层各 Agent 模型分配'),
-              h('p', { className: 'gp-subtle' }, '每个子 agent 独立选择模型；默认「内置规则」不额外调用模型、稳定快速。需要 LLM 增强的 agent（KB 归纳 / L4 归纳 / Manager 派单 / L2 摘要 / 3 位评审员 / Mind 小时审查）在指定模型后启用 LLM。')),
+              h('p', { className: 'gp-subtle' }, '每个子 agent 独立选择模型；默认「内置规则」不额外调用模型、稳定快速。Planner 行动翻译是维护层 AI：把主 AI 的自然语言 doing 意图翻译成世界/手机/浏览器/B站/QQ 工具调用并执行（指定模型时走 LLM 主路径，不可用时降级规则 planner）；主 AI 无工具，只输出想/做/speech，手机仍受 held 门控。需要 LLM 增强的 agent（KB 归纳 / L4 归纳 / Manager 派单 / L2 摘要 / 3 位评审员 / Mind 小时审查）在指定模型后启用 LLM。')),
             h('div', { className: 'gp-row' },
               h('input', { value: agentFilter, placeholder: '筛选 agent…', onChange: (e) => setAgentFilter(e.target.value), style: { minWidth: '140px' } }))),
           h('div', { className: 'gp-card', style: { background: 'var(--gp-soft-bg)', padding: '10px 12px' } },
@@ -3194,7 +3195,7 @@ window.__ModuleLoader__.load({
         h(Notice, { notice }),
         h(PollBanner, { poll, label: '读取维护层数据' }),
         h('div', { className: 'gp-banner info' },
-          h('span', { className: 'gp-grow' }, '维护层运行原则：内部自动审批、零用户确认；L4 只存灵魂核心（知识卡永不进入）；外部/手动核心变更仍需管理员。需要交互确认的只是本面板按钮的人为操作。')),
+          h('span', { className: 'gp-grow' }, '维护层运行原则：内部自动审批、零用户确认；L4 只存灵魂核心（知识卡永不进入）；外部/手动核心变更仍需管理员。需要交互确认的只是本面板按钮的人为操作。主 AI 无工具，只输出想/做/speech；维护层 planner 翻译并执行工具调用，手机仍受 held 门控。')),
         h('div', { className: 'gp-grid wide' },
           h('section', { className: 'gp-card' },
             h('div', { className: 'gp-cardhead' },
@@ -4097,8 +4098,8 @@ window.__ModuleLoader__.load({
 
             h('section', { className: 'gp-card' },
               h('div', { className: 'gp-cardtitle' }, 'AI 使用提示'),
-              h('p', { className: 'gp-muted' }, 'AI 在 DSH 里通过 galaxy_phone_act 工具操作模拟手机，先用 galaxy_phone_status 查看门控与屏幕。外部真实消息与手机画面仍受 Hub 手机门控：手机不在手上时会被拒绝（phone_not_held），AI 需先调用 galaxy_world_act 执行 take phone 拿到手机。'),
-              h('p', { className: 'gp-muted' }, '你在本页操作左侧模拟器时使用 actor=human，只是人类在改变模拟器屏幕，不会替 AI 绕过门控：AI 通过 /ai/screen 和 galaxy_phone_act 依然检查 Hub 的 held 状态。')))))
+              h('p', { className: 'gp-muted' }, '主 AI 无工具，只输出想/做/speech；维护层 AI（Planner 行动翻译）根据 doing 意图翻译并执行工具调用（原 galaxy_phone_act / galaxy_phone_status 适配路径由维护层调用，不可用时规则降级）。外部真实消息与手机画面仍受 Hub 手机门控：手机不在手上时会被拒绝（phone_not_held），维护层需先执行 take_phone / take phone 拿到手机。'),
+              h('p', { className: 'gp-muted' }, '你在本页操作左侧模拟器时使用 actor=human，只是人类在改变模拟器屏幕，不会替 AI 绕过门控：维护层经 /ai/screen 与 Phone Runtime 依然检查 Hub 的 held 状态。')))))
     }
 
     // -----------------------------------------------------------------------

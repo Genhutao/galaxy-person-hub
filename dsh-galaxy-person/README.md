@@ -3,19 +3,35 @@
 DeepSeek Harness (DSH) bundle for the local **Galaxy Person Hub** C++ service.
 The contract lives in [`../galaxy_plugin/API.md`](../galaxy_plugin/API.md).
 
+## 2026-12-27 架构更新：零工具主 AI + 维护层 AI 行动翻译（当前默认）
+
+> 用户硬性要求：**不给主 AI 任何工具能力；所有工具调用全部由维护层 AI 根据主 AI 的动作意图翻译执行。**
+> 本节描述当前默认行为，优先于下文历史章节中“22/24 工具”“layered 11 工具”等旧描述（旧工具面仅在显式 `zeroToolMainAI: false` 时保留用于兼容测试）。
+
+- **零工具主 AI（默认）**：`zeroToolMainAI: true` 时插件不注册任何 `galaxy_*` 工具；隔离 profile 的 `galaxy` preset（并覆盖 standard/ptc/minimal/cordis）只挂 `persona` + `compaction`，无任何模型工具；`llm/stream` 拦截层再次以 `tools` 空调用主模型兜底。主 AI 只输出一个 JSON：`{"thought","doing","speech", "memory_writes"?, "citations"?, "internal_notes"?}`；`doing` 为自然语言动作意图，禁止 `tool_calls`/`actions`/`outbox`/`state_updates`。
+- **维护层 AI 行动翻译（planner）**：Hub `ModelBridge` 新增 `planner` 角色（「模型与 Agent」面板可选模型/思考强度）。`/api/dsh/turn`（或 `/api/chat` layered、`/api/maintenance/act`）把 `doing` 交给 planner LLM → 严格 JSON 工具计划 → 执行白名单工具（维护工具 28 个 + Phone Runtime 22 个动作：browser/bili/qq/...）；单轮线性计划，连续多步由主 AI 下一轮 doing 驱动；planner 未配置/失败/坏 JSON 时回退关键词规则 planner（roleplay 始终规则模拟）。
+- **`llm/stream` 拦截与多轮循环**：DSH 主请求（system 含 `【Galaxy 人格中枢】`）被拦截 → 调主 AI（零工具，支持 `model-assignments.main` 的 provider/model/reasoning_effort 覆盖）→ 解析 JSON → 若 `doing`/`memory_writes` 非空则 `POST /api/dsh/turn` → 把维护层观测（世界变化、工具结果、手机屏幕行、blocked 场景/缺失步骤）作为数据追加回主 AI → 再次决策/最终 `speech`，最多 `maxMaintenanceRounds`（默认 4）轮；最后合成干净文本 chunk 流（`block-start/text-delta/block-end/finish`）。维护层失败/blocked 必须如实告知，不伪造完成。
+- **系统提示装配时序修复**：DSH 在 `agent/pre-step` 之前就调用 `systemPrompt.assemble`，且 user/message 在组装后才写入 session。插件监听 `agent/inbox/claimed` 记住当前用户消息，并在 `system-prompt/assemble` 中先 `prepare` 当前轮、再刷新 `galaxy-person` 段；随后 `agent/pre-step` 通过 pending 标记跳过重复 prepare（避免首轮无提示词、后续轮提示滞后一轮以及重复 user_message）。
+- **提示词段**：`persona` → `self_core` → `l4_core`（灵魂核心 L4·永驻）→ `world` → `last_maintenance`（上一轮维护层结果）→ `surroundings`（时间/天气/睡眠/今天/固定/动态）→ `phone`（held 时含 App/屏幕标题/≤6 行屏幕内容）→ `memory` → `mind`（精神状态）→ `kb`（知识库检索）→ `daily`（L1/L2/L3 当日上下文）→ `l4`（L4 记忆入口/候选）→ `tacit` → `relationship/role` → 零工具契约（永不裁剪）。`promptMaxChars` 默认 6000（隔离部署 5800）。
+- **DSH turn-end 接线**：`POST /api/dsh/observe` 首次落库后触发 `runtime_.on_turn_end`（L1/L2/L3、日切/待机/agent tick）、`mind_.apply_time()`、`runtime_.tick()`（autorun 时，避免重复 tick）；`maintenance_line`/`user_text` 由插件从本轮维护层结果传入，缺省回退最近 `maintenance_result`/`user_message`。`/api/dsh/turn` **不写** `assistant_message`（统一由 observe 写），只写 `mind_thought`/`maintenance_result`/动作/记忆事件。
+- **记忆写入**：主 AI JSON 可带 `memory_writes`；`/api/dsh/turn` 用 `store_memory_items_locked` 写入（敏感过滤、roleplay 隔离、`origin=dsh_model`、`citations` 校验）；`dsh_prepare` 同时保留本地启发式抽取。
+- **手机/浏览器/B站/QQ**：维护层 planner 通过 Phone Runtime `/act`（`actor:"maintenance"`）执行；`phone_action` 调用期间释放 Hub 互斥锁，让 sidecar 的 `/api/phone` held 回调与 `/api/phone/state` 屏幕同步能立即返回；Action 后 sidecar 同步推送屏幕到 Hub，使 `/api/dsh/turn` 响应里的 `phone.screen_lines` 即最新；未拿手机仍由 Hub held 门控拦截（planner 可先 `take_phone`）。
+- **模型分配**：`main`（主 AI）与 10 个维护层 agent（含 `planner`：manager, context_curator, kb_ingestion, l4_curator, mind_curator, reviewer_evidence/logic/safety, executor_archivist, planner）可在面板选当前模型列表模型 + 思考强度；`/api/model-assignments` 的 `main.mode==='model'` 在 `llm/stream` 生效（失败回退 DSH 原模型）；`/api/maintenance/act {"reset":true}` 与 `/api/maintenance/reset-runtime` 保留模型分配。
+- **测试**：`tests/test_dsh_plugin.mjs` **51 passed**（零工具/提示段/llm-stream 编排/装配时序/claim）；Python 全量见 `PROJECT_MASTER_AUDIT.md` / 打包说明；C++ 新增 `tests/test_planner_translation.py`（11）、`tests/test_dsh_zero_tool.py`（8）与 P1 计划缺口测试。
+
 ## What is in the box
 
 | File | Role |
 |---|---|
 | `package.json` | bundle manifest: `dsh.bundle.patch`, `dsh.client` (web, immediately, layout/sidebar/locale inject), exports `.`, `./client`, `./locale/*.json`, `./icon` |
-| `cordis.patch.yml` | inserts row `id: galaxy-person`, `name: dsh-galaxy-person`, config `{backendUrl, autoStart, binaryPath, home, layered:false}` |
-| `index.js` | Host plugin: `inject = ['tools']`, `apply(ctx, config)`; backend client (`X-Galaxy-Key`), auto-start, `/api/galaxy` prefix proxy, `agent/pre-step` prepare cache (passes `layered`), `systemPrompt.section` (incl. `【周围环境】` with 时间/天气/睡眠/今天; layered contract when `layered:true`), `assistant/message` + `session/event` observe, **21** default `galaxy_*` tools (legacy 20 + read-only `galaxy_environment`); **11** in layered mode (`galaxy_mind_turn` + 10 read-only; no action/phone/world/persona/memory/outbox writes) |
+| `cordis.patch.yml` | inserts row `id: galaxy-person`, `name: dsh-galaxy-person`, config `{backendUrl, autoStart, binaryPath, home, layered:true, zeroToolMainAI:true, promptMaxChars:6000, maxMaintenanceRounds:4, maintenanceTurnTimeoutMs:120000, ...}`；隔离 profile 还配置零工具 presets（`galaxy` 默认） |
+| `index.js` | Host plugin: `inject = ['tools']`, `apply(ctx, config)`; backend client (`X-Galaxy-Key`), auto-start, `/api/galaxy` prefix proxy; **默认零工具**（`zeroToolMainAI:true` 不注册任何 `galaxy_*` 工具）；`agent/inbox/claimed` + `system-prompt/assemble` + `agent/pre-step` prepare 缓存（修复首轮/换轮时序）；`systemPrompt.section`（`【Galaxy 人格中枢】` 含 `l4_core/mind/kb/daily/last_maintenance/【周围环境】/held 手机屏幕/零工具契约`）；`llm/stream` 零工具拦截 + 多轮维护循环 + 主模型覆盖；`assistant/message` + `session/event` observe（带 `maintenance_line/user_text`）；仅 `zeroToolMainAI:false` 时保留旧 24/12 工具面 |
 | `client.js` | Client module (`window.__ModuleLoader__.load`, React via `require('react')`): `sidebar.panellist` icon + `main` keyed page with 11 sub-tabs (总览 / 自我核心 / 对话 / 人格 / 事件 / 线索 / 世界 / 动作 / 记忆 / Outbox / 本地 Worker), host `--dsw-alias-*` tokens, polling, proxy→direct fallback; 自我核心 tab includes the L4 记忆入口 · 过思考回路 card; 世界 tab includes the 手机与外部消息 card + phone action presets |
 | `locale/en.json`, `locale/zh.json` | `meta.title`, `meta.description`, `meta.detail` (`docs/DETAIL.md`) |
 | `docs/DETAIL.md` | usage, features, limitations |
 | `icon.svg` | original 36×36 person-hub constellation mark |
 | `bin/` | `galaxy_person.exe` (rebuilt C++ Hub binary bundled for zero-config auto-start) + README |
-| `../tests/test_dsh_plugin.mjs` | Node ESM mock test (`node:test`, 28 tests) |
+| `../tests/test_dsh_plugin.mjs` | Node ESM mock test (`node:test`, 51 tests；含零工具/目标提示段/`llm/stream` 编排/装配时序/obs 等) |
 
 ## Backend
 
@@ -90,7 +106,7 @@ user chose); the binary is built from the source in the full package/repo and pi
   fire-and-forgets `POST /api/dsh/observe` with `idempotency_key: dsh-assistant:<sessionId>:<seq>`
   (deduped in memory so both listener paths cannot double-record).
 
-## Tools (22 default / 12 layered)
+## Tools (0 by default; legacy 24 default / 12 layered only when `zeroToolMainAI:false`)
 
 Default mode keeps the legacy 20-tool surface plus the additive read-only `galaxy_environment`:
 
@@ -179,7 +195,7 @@ the backend create one. Tools return concise Chinese text, or `失败：...` on 
 node --test tests/test_dsh_plugin.mjs
 ```
 
-The 28 tests spin up a mock Hub HTTP server on an ephemeral port and exercise the Host plugin with
+The 51 tests spin up a mock Hub HTTP server on an ephemeral port and exercise the Host plugin with
 a mock Cordis context (tools, effects, inject, systemPrompt, webServer, event listeners), the
 `/api/galaxy` proxy (GET/POST/DELETE/health/query/body/502/errors, **same-origin guard rejecting
 cross-origin Origin/Referer**, `X-Galaxy-Admin` forwarding without synthesis), pre-step caching and

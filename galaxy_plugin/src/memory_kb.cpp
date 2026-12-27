@@ -334,6 +334,7 @@ json MemoryKb::row_to_card(const json& row) const {
     parse_arr("relations_json", "relations");
     parse_arr("examples_json", "examples");
     parse_arr("evidence_event_ids_json", "evidence_event_ids");
+    parse_arr("key_memory_ids_json", "key_memory_ids");
     c["roleplay"] = jbool(c, "roleplay", false);
     return c;
 }

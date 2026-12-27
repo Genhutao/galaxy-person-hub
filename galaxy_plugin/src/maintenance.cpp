@@ -262,12 +262,248 @@ struct MTool {
 json tool_list_json(const std::vector<MTool>& tools) {
     json arr = json::array();
     for (const auto& t : tools) {
-        json o = {{"tool", t.name}};
-        if (!t.target.empty()) o["target"] = t.target;
+        json o;
+        if (t.name == "phone_action") {
+            // Phone Runtime actions are surfaced as phone_action + action (and a
+            // dotted phone_tool alias) so UIs / DSH can display step names.
+            o = {{"tool", "phone_action"}, {"action", t.target}, {"phone_tool", "phone." + t.target}};
+        } else {
+            o = {{"tool", t.name}};
+            if (!t.target.empty()) o["target"] = t.target;
+        }
         if (t.params.is_object() && !t.params.empty()) o["params"] = t.params;
         arr.push_back(o);
     }
     return arr;
+}
+
+// ---------------------------------------------------------------------------
+// Maintenance-layer LLM planner (doing → tool calls) + Phone Runtime actions
+// ---------------------------------------------------------------------------
+
+// Phone Runtime action whitelist (must match phone_runtime/server.py's built-in
+// actions; the sidecar enforces the phone-held gate & pacing budget itself).
+const std::vector<std::string>& phone_action_names() {
+    static const std::vector<std::string> names = {
+        "home", "open_app", "back", "popup_dismiss",
+        "qq.list_chats", "qq.open_chat", "qq.close_chat", "qq.send_message",
+        "bili.feed_next", "bili.feed_refresh", "bili.open_video", "bili.watch_step",
+        "bili.set_speed", "bili.pause", "bili.resume", "bili.status",
+        "browser.search", "browser.scroll_results", "browser.scroll_up_results",
+        "browser.open_result", "browser.scroll_page", "browser.back_to_results"};
+    return names;
+}
+
+bool is_phone_action(const std::string& name) {
+    const auto& names = phone_action_names();
+    return std::find(names.begin(), names.end(), name) != names.end();
+}
+
+std::string planner_system_prompt(int max_tools) {
+    return
+        "你是 Galaxy 维护层的行动翻译 AI（planner）。意识层主 AI 没有任何工具能力，只会用自然语言给出「doing」动作意图；"
+        "你的唯一职责是把当前这一条 doing 翻译成维护层可执行的、线性的工具调用计划，交给维护层执行器按顺序执行。\n"
+        "【输出格式】只输出一个严格 JSON 对象，不要 Markdown、不要代码块、不要额外解释：\n"
+        "{\"tool_calls\":[{\"tool\":\"工具名\",\"params\":{...}}],\"done\":true,\"reply\":\"\"}\n"
+        "- tool_calls：按执行顺序排列的工具调用数组，最多 " + std::to_string(max_tools) + " 个；每次只翻译当前这一个 doing，不要做多轮探索（后续步骤由主 AI 下一轮再发 doing）。\n"
+        "- 同一个 doing 明确包含多个顺序动作时，可以输出多个顺序工具（例如“打开浏览器搜索 X 并点开第 1 条”→ take_phone、open_app、browser.search、browser.open_result）。\n"
+        "- 如果当前 doing 不需要任何工具（纯回答/观察/等待），输出 {\"tool_calls\":[],\"done\":true,\"reply\":\"简短说明\"}。\n"
+        "- done 固定为 true；reply 仅在无需工具时可选填写一句简短说明（不要编造结果）。\n"
+        "【硬性规则】\n"
+        "1. 只能从用户消息给出的「可用工具」白名单中选择工具；绝不输出白名单之外的工具名，绝不编造不存在的参数。\n"
+        "2. 不编造观测/执行结果/屏幕内容；你只负责规划，观测由维护层执行后产生。\n"
+        "3. 手机门控：任何手机应用动作（browser.* / bili.* / qq.* / open_app / home / back / popup_dismiss）都要求手机在手上；"
+        "手机不在手上时 Phone Runtime 会拒绝并返回 phone_not_held。若环境写明手机不在手上，必须在手机动作之前先输出维护工具 take_phone；手机已在手上则不必重复 take_phone。\n"
+        "4. 手机 App 操作建议先 open_app {\"app\":\"browser\"|\"bilibili\"|\"qq\"}（Phone Runtime 对 browser.* / bili.* / qq.* 也会自动切屏，但先 open_app 更清晰）。\n"
+        "5. 视频观看：每次 bili.watch_step 的 seconds 必须 ≤ 20（推荐 10）；严禁试图一秒看完或绕过真实时长预算。若执行返回 pacing_budget（观看预算不足），不要重试刷时长，结束本轮并如实留给主 AI 下一轮现实等待。\n"
+        "6. 睡觉连续性：维护层会强制校验睡前条件（在家、已换鞋、洗过脸刷过牙、门关着、在卧室）。"
+        "若 doing 是睡觉/睡前意图：环境已满足条件时只输出 [{\"tool\":\"sleep\"}]；未满足时只输出缺失的准备工具（如 put_on_shoes/open_door/go_out/go_home/take_off_shoes/wash_face/brush_teeth/move_to），"
+        "不要编造已完成的准备，也不要在同一计划里把准备步骤和 sleep 混在一起；即使你输出 sleep，不满足条件也会被维护层拦截并返回场景描述。\n"
+        "7. 其他连续性：出门/散步需先穿鞋开门（或使用 walk_road/go_out 维护工具，它们自行校验）；吃饭、休息等同样由维护层校验。不要输出违背当前场景的工具（例如在街上直接 sleep）。\n"
+        "8. 维护工具直接用其 name 作为 tool；手机动作直接用其 action 名（如 browser.search、bili.watch_step、qq.send_message）作为 tool，维护层会自动转成 phone_action 调用 Phone Runtime。\n"
+        "9. 发消息（Outbox）：给某人发消息用维护工具 send_message，params 至少含 {\"channel\":\"qq\"|\"wechat\"|\"sms\"|\"web\",\"content\":\"...\"}；收件人由 doing 文本解析，不要伪造真实发送成功。\n"
+        "10. 不确定时宁可少做：只输出能明确对应 doing 的工具；不要执行列表外工具，不要改变 doing 没有要求的设备/位置状态。";
+}
+
+std::string phone_action_prompt_text() {
+    return
+        "- open_app {\"app\":\"qq\"|\"bilibili\"|\"browser\"}：打开手机 App（建议在 browser.*/bili.*/qq.* 之前使用）\n"
+        "- home {}：回到手机主屏\n"
+        "- back {}：返回上一级（正文→搜索结果，QQ 聊天→会话列表，否则回主屏）\n"
+        "- popup_dismiss {\"id\":\"弹窗id\"}：关闭弹窗\n"
+        "- qq.list_chats {}：列出 QQ 会话\n"
+        "- qq.open_chat {\"chat_key\":\"会话key\"}：打开 QQ 会话（chat_key 从 qq.list_chats 的观测获取）\n"
+        "- qq.close_chat {}：关闭当前 QQ 会话\n"
+        "- qq.send_message {\"chat_key\":\"...\",\"kind\":\"...\",\"content\":\"...\"}：通过 QQ 发送消息（chat_key 可省略，由 QQ 后端解析）\n"
+        "- bili.feed_next {}：刷下一个推荐视频\n"
+        "- bili.feed_refresh {}：刷新 B 站推荐流\n"
+        "- bili.open_video {\"bvid\":\"可选\"}：打开视频（bvid 可省略）\n"
+        "- bili.watch_step {\"seconds\":10}：观看/推进视频（每次 ≤20 秒，推荐 10；受真实时长预算限制，不能秒看）\n"
+        "- bili.set_speed {\"speed\":1.0}：设置播放倍速\n"
+        "- bili.pause {} / bili.resume {} / bili.status {}：暂停 / 继续 / 查看播放状态\n"
+        "- browser.search {\"query\":\"关键词\"}：手机浏览器搜索（返回 10 条结果标题）\n"
+        "- browser.scroll_results {} / browser.scroll_up_results {}：结果列表下滑 / 上滑一批\n"
+        "- browser.open_result {\"index\":1}：点开当前结果页第 1..10 条\n"
+        "- browser.scroll_page {}：正文往下滑一屏（正文每次只给一屏，不会一次给全文）\n"
+        "- browser.back_to_results {}：从正文返回搜索结果列表\n";
+}
+
+std::string planner_user_prompt(const std::string& doing, const std::string& thought,
+                                const std::string& user_text, const std::string& env_line,
+                                const std::string& time_line, const json& catalog, int max_tools) {
+    std::string out;
+    out += "【当前 doing】\n" + doing + "\n\n";
+    out += "【主 AI 的 thought】\n" + (thought.empty() ? "（空）" : utf8_truncate(thought, 600)) + "\n\n";
+    out += "【用户原话 user_text】\n" + (user_text.empty() ? "（空）" : utf8_truncate(user_text, 400)) + "\n\n";
+    out += "【当前环境】\n" + env_line + "\n" + time_line + "\n\n";
+    out += "【可用工具】\n维护工具（直接作为 tool 名）：\n";
+    for (const auto& t : catalog.value("tools", json::array())) {
+        if (!t.is_object()) continue;
+        std::string name = jstr(t, "name", "");
+        if (name.empty()) continue;
+        // advance_time/sync_weather/set_clock are direct/debug controls; the
+        // planner must not schedule them as world actions.
+        if (name == "advance_time" || name == "sync_weather" || name == "set_clock") continue;
+        std::string params;
+        for (const auto& p : t.value("params", json::array())) {
+            if (!p.is_string()) continue;
+            if (!params.empty()) params += ",";
+            params += p.get<std::string>();
+        }
+        out += "- " + name;
+        if (!params.empty()) out += " {" + params + "}";
+        out += "：" + utf8_truncate(jstr(t, "description", ""), 76) + "\n";
+    }
+    out += "\n手机动作（Phone Runtime，直接作为 tool 名；需要手机在手上，否则必须先 take_phone）：\n";
+    out += phone_action_prompt_text();
+    out += "\n【输出要求】只输出 JSON：{\"tool_calls\":[{\"tool\":\"...\",\"params\":{...}}],\"done\":true,\"reply\":\"\"}，"
+           "tool_calls 最多 " + std::to_string(max_tools) + " 个；不要输出任何其他文字。";
+    return out;
+}
+
+// Compact observation for a Phone Runtime /act response: use `observation` when
+// present, otherwise compose lines (≤6) + key results (titles ≤10, screen index,
+// playback position, sheet_url, etc.); never exceed 500 chars. Failures always
+// carry the code/error, with explicit guidance for phone_not_held / pacing_budget.
+std::string phone_action_observation(const json& resp, bool ok, std::string* out_code) {
+    std::string code = jstr(resp, "code", "");
+    std::string error = jstr(resp, "error", "");
+    if (out_code) *out_code = code;
+    auto lines = [&]() {
+        std::vector<std::string> v;
+        if (resp.contains("lines") && resp["lines"].is_array()) {
+            for (const auto& x : resp["lines"]) {
+                if (!x.is_string()) continue;
+                std::string s = trim(x.get<std::string>());
+                if (!s.empty()) v.push_back(utf8_truncate(s, 70));
+                if (v.size() >= 6) break;
+            }
+        }
+        return v;
+    };
+    auto titles = [&]() {
+        std::vector<std::string> v;
+        for (const char* key : {"results", "items"}) {
+            if (!resp.contains(key) || !resp[key].is_array()) continue;
+            for (const auto& it : resp[key]) {
+                std::string t;
+                if (it.is_string()) t = trim(it.get<std::string>());
+                else if (it.is_object()) t = trim(jstr(it, "title", ""));
+                if (!t.empty()) v.push_back(utf8_truncate(t, 48));
+                if (v.size() >= 10) break;
+            }
+            if (!v.empty()) break;
+        }
+        return v;
+    };
+    if (!ok) {
+        std::string reason;
+        if (code == "phone_not_held") {
+            reason = "手机不在手上，需先 take_phone（phone_not_held）";
+        } else if (code == "pacing_budget") {
+            double wait = jnum(resp, "required_wait_sec", 0.0);
+            std::string wait_text = wait > 0 ? std::to_string(static_cast<int>(std::ceil(wait))) : std::string("若干");
+            reason = "观看预算不足，需现实等待 " + wait_text + " 秒，不能秒看（pacing_budget）";
+        } else if (!code.empty()) {
+            reason = "手机动作失败（" + code + "）";
+        } else {
+            reason = "手机动作失败";
+        }
+        if (!error.empty()) {
+            reason += "：" + error;
+        } else {
+            auto ls = lines();
+            if (!ls.empty()) reason += "：" + join(ls, "；");
+        }
+        return utf8_truncate(reason, 500);
+    }
+    std::vector<std::string> parts;
+    std::string observation = trim(jstr(resp, "observation", ""));
+    if (!observation.empty()) parts.push_back(observation);
+    auto ls = lines();
+    auto ts = titles();
+    bool covers_lines = !observation.empty() && !ls.empty() && observation.find(ls[0]) != std::string::npos;
+    if (!ls.empty() && !covers_lines) parts.push_back("屏幕：" + join(ls, "；"));
+    bool covers_titles = !ts.empty() &&
+                         ((!observation.empty() && observation.find(ts[0]) != std::string::npos) ||
+                          (!ls.empty() && ls[0].find(ts[0]) != std::string::npos));
+    if (!ts.empty() && !covers_titles) parts.push_back("结果：" + join(ts, " / "));
+    if (parts.empty()) {
+        std::string title = trim(jstr(resp, "screen_title", jstr(resp, "title", "")));
+        if (!title.empty()) parts.push_back("屏幕：" + title);
+    }
+    std::vector<std::string> meta;
+    if (resp.contains("screen_index") || resp.contains("screen_count")) {
+        meta.push_back("第 " + std::to_string(jint(resp, "screen_index", 0) + 1) + "/" +
+                       std::to_string(std::max(1, jint(resp, "screen_count", 1))) + " 屏");
+    }
+    if (resp.contains("position_sec") || resp.contains("duration_sec")) {
+        double pos = jnum(resp, "position_sec", 0.0);
+        double dur = jnum(resp, "duration_sec", 0.0);
+        if (dur > 0) {
+            meta.push_back("进度 " + std::to_string(static_cast<int>(std::lround(pos))) + "/" +
+                           std::to_string(static_cast<int>(std::lround(dur))) + " 秒");
+        }
+    }
+    if (resp.contains("current_subtitle") && resp["current_subtitle"].is_string()) {
+        std::string sub = trim(resp["current_subtitle"].get<std::string>());
+        if (!sub.empty()) meta.push_back("字幕：" + utf8_truncate(sub, 80));
+    }
+    if (resp.contains("sheet_url") && resp["sheet_url"].is_string()) {
+        std::string su = trim(resp["sheet_url"].get<std::string>());
+        if (!su.empty()) meta.push_back("抽帧拼图：" + su);
+    }
+    if (resp.contains("budget_sec")) {
+        meta.push_back("剩余观看预算 " + std::to_string(static_cast<int>(std::lround(jnum(resp, "budget_sec", 0.0)))) + " 秒");
+    }
+    if (resp.contains("note") && resp["note"].is_string()) {
+        std::string note = trim(resp["note"].get<std::string>());
+        if (!note.empty() && observation.find(note) == std::string::npos) meta.push_back(utf8_truncate(note, 80));
+    }
+    if (resp.contains("message") && resp["message"].is_string()) {
+        std::string msg = trim(resp["message"].get<std::string>());
+        if (!msg.empty() && observation.find(msg) == std::string::npos) meta.push_back(utf8_truncate(msg, 80));
+    }
+    std::string out = join(parts, "；");
+    if (!meta.empty()) {
+        if (!out.empty()) out += "；";
+        out += join(meta, "，");
+    }
+    if (out.empty()) out = "手机动作已完成。";
+    return utf8_truncate(out, 500);
+}
+
+json phone_action_effects(const std::string& action, const json& resp, bool ok) {
+    json eff = {{"action", action}, {"kind", "phone"}};
+    if (!ok) eff["code"] = jstr(resp, "code", "");
+    for (const char* k : {"screen_title", "title", "screen_index", "screen_count", "position_sec", "duration_sec",
+                          "sheet_url", "required_wait_sec", "budget_sec", "bvid"}) {
+        if (resp.contains(k) && (resp[k].is_string() || resp[k].is_number())) eff[k] = resp[k];
+    }
+    if (resp.contains("results") && resp["results"].is_array()) {
+        eff["results_count"] = static_cast<int>(resp["results"].size());
+    }
+    return eff;
 }
 
 // ---------------------------------------------------------------------------
@@ -1034,7 +1270,8 @@ json PersonHub::maintenance_execute_locked(const std::string& doing_raw, const s
                                            json& action_results, json& executed_actions,
                                            std::vector<std::string>& action_ids,
                                            json& outbox_items, json& outbox_ids,
-                                           int& actions_failed, json& maintenance_out) {
+                                           int& actions_failed, json& maintenance_out,
+                                           const std::string& user_text) {
     ensure_agent(db_);
     auto row = db_.one("SELECT * FROM env_agent WHERE id=1");
     std::string scene = row ? jstr(*row, "scene", "home") : "home";
@@ -1139,7 +1376,6 @@ json PersonHub::maintenance_execute_locked(const std::string& doing_raw, const s
         missing = json::array();
         for (const char* m : miss) missing.push_back(m);
     };
-
     // ---- plan -----------------------------------------------------------
     std::vector<MTool> tools;
     auto add = [&](const std::string& name, const std::string& target = "", const json& params = json::object()) {
@@ -1150,6 +1386,43 @@ json PersonHub::maintenance_execute_locked(const std::string& doing_raw, const s
     const bool face_washed = jbool(body, "face_washed", false);
     const bool teeth_brushed = jbool(body, "teeth_brushed", false);
     const bool door_open = jbool(body, "door_open", false);
+    // Sleep continuity precheck shared by the rule planner and the LLM planner:
+    // on failure it fills blocked/scene_description/missing and returns true
+    // without touching any environment state. `in_bed` may be true while awake
+    // (woken early or after `rest`); trying to sleep again is allowed once the
+    // preconditions pass, so only the body flags/scene/location are checked.
+    auto sleep_precheck_blocked = [&]() -> bool {
+        std::vector<std::string> miss;
+        if (scene != "home") {
+            miss.push_back("回家");
+        } else {
+            if (door_open) miss.push_back("关门");
+            if (shoes_on) miss.push_back("换鞋");
+            if (!face_washed) miss.push_back("洗脸");
+            if (!teeth_brushed) miss.push_back("刷牙");
+            if (location != "bedroom") miss.push_back("走到卧室床边");
+        }
+        if (miss.empty()) return false;
+        std::string desc;
+        if (scene == "street") {
+            desc = "你行动的过程中突然发现自己还在街上：家门还没进、鞋还没换、脸还没洗、牙也还没刷，连卧室都没到——现在不能直接睡觉。先回家、换鞋、洗漱，再走到床边躺下。";
+            miss = {"回家", "换鞋", "洗脸", "刷牙", "走到卧室床边"};
+        } else {
+            std::vector<std::string> need;
+            if (door_open) need.push_back("关门");
+            if (shoes_on) need.push_back("换鞋");
+            if (!face_washed || !teeth_brushed) need.push_back("洗脸刷牙");
+            if (location != "bedroom") need.push_back("走进卧室");
+            std::string need_text = need.empty() ? join(miss, "、") : join(need, "、");
+            desc = "你行动的过程中突然发现自己还没" + need_text + "——现在还站在" +
+                   place_name(scene, location) + "，不能直接躺下睡觉。先把该做的做完，再走到床边躺下。";
+        }
+        blocked = true;
+        scene_description = desc;
+        missing = json::array();
+        for (const auto& m : miss) missing.push_back(m);
+        return true;
+    };
 
     // A verb occurrence preceded (in the same clause) by a negation such as
     // "没有/不/别/未/无" is not a positive action: real models emit neutral
@@ -1232,48 +1505,172 @@ json PersonHub::maintenance_execute_locked(const std::string& doing_raw, const s
                             has_any(dlow, {"没有", "不想", "不打算", "不用", "不必", "没打算", "不准备"}) ||
                             (has_any(dlow, {"回复用户", "回复问题", "回复一下"}) && !has_payload);
 
+    // ---- LLM planner (maintenance-layer action translation) ---------------
+    // The main AI has no tools: when a `planner` model is assigned (and this is
+    // not a roleplay simulation), translate the single `doing` phrase into a
+    // linear tool plan via the planner LLM. The rule planner below is the
+    // fallback (planner unconfigured, call failed, or unparseable output) and
+    // stays the only path for roleplay. Continuity for `sleep` is re-checked
+    // below with the same precheck the rule planner uses.
+    bool planned_by_llm = false;
+    std::string llm_reply;
+    json planner_meta = {{"mode", "rule"}, {"model", ""}, {"ms", 0.0}, {"steps", 0}, {"fallback", false}};
+    if (models_.agent_llm_enabled("planner") && !roleplay) {
+        const auto pstart = std::chrono::steady_clock::now();
+        std::string perr;
+        planner_meta["mode"] = "llm";
+        planner_meta["model"] = models_.agent_model_label("planner");
+        std::string user_text_eff = trim(user_text);
+        if (user_text_eff.empty() && !thread_id.empty()) {
+            if (auto ur = db_.one("SELECT payload_json FROM events WHERE thread_id=? AND topic='user_message' ORDER BY rowid DESC LIMIT 1",
+                                  json::array({thread_id}))) {
+                json up = jload(jstr(*ur, "payload_json", "{}"), json::object());
+                user_text_eff = trim(jstr(up, "text", ""));
+            }
+        }
+        json ci = envtime::clock_info(db_, cfg_);
+        json catalog = maintenance_tools();
+        std::string env_line = "位置：" + scene_name(scene) + "·" + place_name(scene, location) + "；" + env_summary() +
+                               "；床=" + (in_bed ? "在床上" : "不在床上") +
+                               "；睡着=" + (jbool(body, "asleep", false) ? "是" : "否") +
+                               "；手机位置=" + (phone_held ? std::string("held（在手上）")
+                                                          : (jstr(phone, "location", "desk") + "（不在手上）"));
+        std::string time_line = "时间：" + jstr(ci, "brief", jstr(ci, "now", ""));
+        std::string usr = planner_user_prompt(doing, thought, user_text_eff, env_line, time_line, catalog, cfg_.planner_max_tools);
+        auto ptxt = models_.call_agent("planner", planner_system_prompt(cfg_.planner_max_tools), usr, 900, &perr,
+                                       cfg_.planner_timeout_sec);
+        double pms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - pstart).count();
+        planner_meta["ms"] = std::round(pms * 10.0) / 10.0;
+
+        std::set<std::string> maint_names;
+        for (const auto& mt : catalog.value("tools", json::array())) {
+            if (mt.is_object()) maint_names.insert(to_lower_ascii(trim(jstr(mt, "name", ""))));
+        }
+        maint_names.insert("noop");
+
+        bool parsed_ok = false;
+        json calls = json::array();
+        std::string parse_note;
+        if (!ptxt) {
+            parse_note = perr.empty() ? "planner model call failed" : perr;
+        } else {
+            json pj = parse_llm_json(*ptxt);
+            if (pj.is_array()) {
+                calls = pj;
+                parsed_ok = true;
+            } else if (pj.is_object()) {
+                if (pj.contains("tool_calls")) {
+                    // A present but non-array tool_calls is malformed → fallback.
+                    if (pj["tool_calls"].is_array()) {
+                        calls = pj["tool_calls"];
+                        parsed_ok = true;
+                    }
+                } else if (pj.contains("tool") && pj["tool"].is_string()) {
+                    calls = json::array({pj});
+                    parsed_ok = true;
+                } else if (pj.contains("done") || pj.contains("reply")) {
+                    calls = json::array();
+                    parsed_ok = true;
+                }
+                if (pj.contains("reply") && pj["reply"].is_string()) llm_reply = trim(pj["reply"].get<std::string>());
+            }
+            if (!parsed_ok) parse_note = "planner output is not valid JSON tool_calls";
+        }
+
+        if (!parsed_ok) {
+            // Never silently drop `doing`: fall back to the rule planner.
+            planner_meta["mode"] = "rule";
+            planner_meta["fallback"] = true;
+            if (!parse_note.empty()) planner_meta["error"] = utf8_truncate(parse_note, 160);
+            warnings.push_back("planner_fallback");
+        } else {
+            planned_by_llm = true;
+            bool truncated = false;
+            std::vector<std::string> invalid_names;
+            for (size_t i = 0; i < calls.size(); ++i) {
+                if (static_cast<int>(tools.size()) >= cfg_.planner_max_tools) {
+                    truncated = true;
+                    break;
+                }
+                const json& c = calls[i];
+                if (!c.is_object()) continue;
+                std::string tname = to_lower_ascii(trim(jstr(c, "tool", jstr(c, "name", ""))));
+                json params = c.contains("params") ? c["params"] : json::object();
+                if (tname.empty() || !params.is_object()) {
+                    if (!tname.empty()) invalid_names.push_back(tname);
+                    continue;
+                }
+                if (maint_names.count(tname) > 0) {
+                    std::string target = jstr(params, "target", "");
+                    if (target.empty() && (tname == "take_item" || tname == "put_item")) target = "book";
+                    add(tname, target, params);
+                } else if (is_phone_action(tname)) {
+                    add("phone_action", tname, params);
+                } else {
+                    invalid_names.push_back(tname);
+                }
+            }
+            if (truncated) warnings.push_back("planner_truncated");
+            for (const auto& n : invalid_names) warnings.push_back("planner_invalid_tool:" + n);
+            if (tools.empty() && !calls.empty()) {
+                // The planner answered in-protocol but no call was legal: fail safe.
+                unhandled = true;
+                scene_description = "维护层 planner 没有给出可执行的合法工具（“" + utf8_truncate(doing, 40) +
+                                    "”）；环境保持不变：" + env_summary() + "。";
+                warnings.push_back("planner_invalid_tools");
+            }
+        }
+    }
+
+    if (planned_by_llm) {
+        // LLM plans must obey the same sleep continuity precheck as the rule
+        // planner. A blocked plan never mutates the environment and returns the
+        // scene description + missing steps (handled by the `blocked` path).
+        bool has_sleep = false;
+        for (const auto& t : tools) {
+            if (t.name == "sleep") {
+                has_sleep = true;
+                break;
+            }
+        }
+        if (has_sleep) {
+            if (jbool(body, "asleep", false)) {
+                // Mirror the rule planner's already-asleep guard (no standby loop re-run).
+                for (auto& t : tools) {
+                    if (t.name == "sleep") {
+                        t.name = "noop";
+                        t.target = "";
+                        t.params = json{{"observation", "你已经睡着了（待机中）。"}};
+                    }
+                }
+            } else if (!sleep_precheck_blocked()) {
+                // Mirror the rule planner: put the phone down before sleeping if
+                // it is still in hand (only when the preconditions actually pass).
+                if (phone_held) {
+                    bool has_put = false;
+                    for (const auto& t : tools) {
+                        if (t.name == "put_phone") {
+                            has_put = true;
+                            break;
+                        }
+                    }
+                    if (!has_put) tools.insert(tools.begin(), MTool{"put_phone", "", json::object()});
+                }
+            }
+        }
+    }
+
+    if (!planned_by_llm) {
     if (is_get_up) {
         if (!in_bed) add("noop", "", json{{"observation", "你已经不在床上了。"}});
         else add("get_up");
     } else if (is_sleep) {
         if (jbool(body, "asleep", false)) {
             add("noop", "", json{{"observation", "你已经睡着了（待机中）。"}});
-        } else {
-            // `in_bed` may be true while awake (woken by thunder/phone/insomnia or
-            // after `休息`): trying to sleep again is allowed once preconditions pass.
-            std::vector<std::string> miss;
-            if (scene != "home") miss.push_back("回家");
-            else {
-                if (door_open) miss.push_back("关门");
-                if (shoes_on) miss.push_back("换鞋");
-                if (!face_washed) miss.push_back("洗脸");
-                if (!teeth_brushed) miss.push_back("刷牙");
-                if (location != "bedroom") miss.push_back("走到卧室床边");
-            }
-            if (!miss.empty()) {
-                std::string desc;
-                if (scene == "street") {
-                    desc = "你行动的过程中突然发现自己还在街上：家门还没进、鞋还没换、脸还没洗、牙也还没刷，连卧室都没到——现在不能直接睡觉。先回家、换鞋、洗漱，再走到床边躺下。";
-                    miss = {"回家", "换鞋", "洗脸", "刷牙", "走到卧室床边"};
-                } else {
-                    std::vector<std::string> need;
-                    if (door_open) need.push_back("关门");
-                    if (shoes_on) need.push_back("换鞋");
-                    if (!face_washed || !teeth_brushed) need.push_back("洗脸刷牙");
-                    if (location != "bedroom") need.push_back("走进卧室");
-                    std::string need_text = need.empty() ? join(miss, "、") : join(need, "、");
-                    desc = "你行动的过程中突然发现自己还没" + need_text + "——现在还站在" +
-                           place_name(scene, location) + "，不能直接躺下睡觉。先把该做的做完，再走到床边躺下。";
-                }
-                blocked = true;
-                scene_description = desc;
-                missing = json::array();
-                for (const auto& m : miss) missing.push_back(m);
-            } else {
-                // Put the phone down before sleeping if it is still in hand.
-                if (phone_held) add("put_phone");
-                add("sleep");
-            }
+        } else if (!sleep_precheck_blocked()) {
+            // Put the phone down before sleeping if it is still in hand.
+            if (phone_held) add("put_phone");
+            add("sleep");
         }
     } else if (is_eat) {
         if (scene != "home") {
@@ -1444,6 +1841,8 @@ json PersonHub::maintenance_execute_locked(const std::string& doing_raw, const s
         unhandled = true;
         scene_description = "维护层没有匹配到需要改变环境的动作（“" + utf8_truncate(doing, 40) + "”）；环境保持不变：" + env_summary() + "。";
     }
+    }  // !planned_by_llm (rule planner)
+    planner_meta["steps"] = static_cast<int>(tools.size());
 
     // If a specific tool was requested directly (maintenance_act tool=...), the
     // caller passes it encoded as doing text; handled by the planner above.
@@ -1470,6 +1869,7 @@ json PersonHub::maintenance_execute_locked(const std::string& doing_raw, const s
                       {"scene_description", scene_description},
                       {"environment", {{"position", env_now["position"]}, {"summary", env_now["summary"]},
                                        {"time", env_now.value("time", json(nullptr))}}},
+                      {"planner", planner_meta}, {"trace", trace},
                       {"action_ids", json::array()}, {"prop_ids", json::array()}};
         json mev = events_.append(me);
         event_ids.push_back(mev["id"]);
@@ -1477,7 +1877,8 @@ json PersonHub::maintenance_execute_locked(const std::string& doing_raw, const s
                            {"thought", thought}, {"missing", missing}, {"tools", json::array()},
                            {"world_update", world_update}, {"scene_description", scene_description},
                            {"event_id", mev["id"]}, {"environment", env_now},
-                           {"simulated", roleplay}, {"roleplay", roleplay}};
+                           {"simulated", roleplay}, {"roleplay", roleplay},
+                           {"planner", planner_meta}, {"trace", trace}};
         return maintenance_out;
     }
 
@@ -1609,6 +2010,7 @@ json PersonHub::maintenance_execute_locked(const std::string& doing_raw, const s
     for (const auto& t : tools) {
         tool_names.push_back(t.name);
         std::string obs;
+        std::string phone_code;  // Phone Runtime failure code (phone_action only)
         json effects = json::object();
         bool ok = true;
         if (t.name == "noop") {
@@ -1984,6 +2386,60 @@ json PersonHub::maintenance_execute_locked(const std::string& doing_raw, const s
             }
             obs = "注册了场景道具：" + name + "（" + place_name(scene, loc) + "）。";
             add_maint_result("register_prop", id, t.params, true, {{"prop", added}}, obs);
+        } else if (t.name == "phone_action") {
+            // LLM-planned Phone Runtime action (browser/bili/qq/...). The sidecar
+            // enforces the phone-held gate (Hub /api/phone) and the real-time video
+            // pacing budget; `take_phone` earlier in the plan makes the phone held.
+            const std::string action = t.target;
+            std::string url = cfg_.phone_runtime_url;
+            while (!url.empty() && url.back() == '/') url.pop_back();
+            json req = {{"action", action}, {"params", t.params}, {"actor", "maintenance"}, {"thread_id", thread_id}};
+            json resp = json::object();
+            bool responded = false;
+            std::string link_err;
+            try {
+                // Release the Hub mutex while the sidecar (browser / video / Whisper /
+                // QQ) runs. The sidecar enforces the phone-held gate by calling back
+                // Hub /api/phone and syncs the screen via /api/phone/state; holding the
+                // lock across this HTTP call would block those callbacks (and the
+                // held check itself) until its timeout, causing false phone_not_held.
+                HttpResult hr;
+                {
+                    HubUnlockGuard ug(mu_);
+                    hr = http_request("POST", url + "/act", jdump(req), {{"Content-Type", "application/json"}},
+                                      cfg_.phone_action_timeout_sec);
+                }
+                if (!hr.error.empty() && hr.status == 0) {
+                    link_err = "手机运行时不可用：" + hr.error;
+                } else {
+                    json rj = jload(hr.body, json());
+                    if (rj.is_object()) {
+                        resp = rj;
+                        responded = true;
+                    } else {
+                        link_err = "手机运行时返回了非 JSON 响应（HTTP " + std::to_string(hr.status) + "）";
+                    }
+                }
+            } catch (const std::exception& e) {
+                link_err = std::string("手机运行时调用异常：") + e.what();
+            }
+            if (!responded) {
+                ok = false;
+                phone_code = "phone_runtime_unavailable";
+                obs = "手机动作失败（phone_runtime_unavailable）：" + link_err;
+                add_maint_result("phone_action", action, t.params, false, json::object(), obs, obs);
+            } else {
+                ok = jbool(resp, "ok", false);
+                obs = phone_action_observation(resp, ok, &phone_code);
+                std::string perr;
+                if (!ok) {
+                    std::string err = jstr(resp, "error", "");
+                    perr = phone_code.empty() ? (err.empty() ? "phone action failed" : err)
+                                              : (phone_code + (err.empty() ? "" : ": " + err));
+                }
+                json eff = phone_action_effects(action, resp, ok);
+                add_maint_result("phone_action", action, t.params, ok, eff, obs, perr);
+            }
         } else {
             ok = false;
             obs = "未知维护工具：" + t.name;
@@ -2007,6 +2463,14 @@ json PersonHub::maintenance_execute_locked(const std::string& doing_raw, const s
             }
         }
         json tr = {{"tool", t.name}, {"ok", ok}, {"observation", obs}};
+        if (t.name == "phone_action") {
+            // Trace uses the dotted phone tool name (phone.browser.search) while
+            // keeping kind/action explicit for auditing.
+            tr["tool"] = "phone." + t.target;
+            tr["kind"] = "phone_action";
+            tr["action"] = t.target;
+            if (!phone_code.empty()) tr["code"] = phone_code;
+        }
         trace.push_back(tr);
         if (!ok) { tool_failed = true; break; }
         // Coherence: lying in bed only holds while in the bedroom. Moving to
@@ -2040,7 +2504,13 @@ json PersonHub::maintenance_execute_locked(const std::string& doing_raw, const s
     std::string joined = join_obs(observations);
     // For an unhandled phrase, keep the explanatory "环境没有变化" description as
     // the visible world_update; scene_description carries the current env summary.
-    world_update = (unhandled && !scene_description.empty()) ? scene_description : (joined.empty() ? "环境没有明显变化。" : joined);
+    // A planner that explicitly returned no tools (done + optional reply) keeps
+    // the environment untouched and surfaces its reply (or a neutral note).
+    if (planned_by_llm && tools.empty() && !unhandled && joined.empty()) {
+        world_update = llm_reply.empty() ? "没有需要执行的动作，环境保持不变。" : llm_reply;
+    } else {
+        world_update = (unhandled && !scene_description.empty()) ? scene_description : (joined.empty() ? "环境没有明显变化。" : joined);
+    }
     json env_now = surroundings_locked(roleplay ? false : true);
     if (roleplay) restore_env_snapshot(rp_snapshot);  // env reads materialize anchors/clock; keep DB pristine
     scene_description = env_now.value("summary", "");
@@ -2056,6 +2526,7 @@ json PersonHub::maintenance_execute_locked(const std::string& doing_raw, const s
                   {"world_update", world_update}, {"scene_description", scene_description},
                   {"environment", {{"position", env_now["position"]}, {"summary", env_now["summary"]},
                                    {"time", env_now["time"]}}},
+                  {"planner", planner_meta}, {"trace", trace},
                   {"action_ids", action_ids}, {"prop_ids", prop_ids}};
     if (sleep_info.is_object()) me.payload["sleep"] = sleep_info;
     json mev = events_.append(me);
@@ -2066,7 +2537,8 @@ json PersonHub::maintenance_execute_locked(const std::string& doing_raw, const s
                        {"doing", doing}, {"thought", thought}, {"missing", json::array()},
                        {"tools", tool_list_json(tools)}, {"world_update", world_update},
                        {"scene_description", scene_description}, {"event_id", mev["id"]},
-                       {"environment", env_now}, {"simulated", roleplay}, {"roleplay", roleplay}};
+                       {"environment", env_now}, {"simulated", roleplay}, {"roleplay", roleplay},
+                       {"planner", planner_meta}, {"trace", trace}};
     if (sleep_info.is_object()) {
         sleep_info["simulated"] = roleplay;
         maintenance_out["sleep"] = sleep_info;
@@ -2081,7 +2553,10 @@ json PersonHub::maintenance_act(const json& body) {
     if (jbool(body, "reset", false)) {
         db_.exec("DELETE FROM env_props");
         db_.exec("DELETE FROM env_agent");
-        db_.exec("DELETE FROM env_kv");
+        // Keep user model/agent assignments (planner + per-agent models) across an
+        // environment reset; everything else in env_kv (clock/weather/sleep/daylog/rng)
+        // is re-seeded below.
+        db_.exec("DELETE FROM env_kv WHERE key NOT IN ('model_assignments')");
         ensure_agent(db_);
         // Reset clears layered env state only (legacy world/phone tables are not
         // reset). Keep the re-seeded agent coherent with the phone's real
@@ -2225,7 +2700,7 @@ json PersonHub::maintenance_act(const json& body) {
     json mout;
     json res = maintenance_execute_locked(doing, bs("thought"), thread_id, roleplay,
                                           event_ids, warnings, action_results, executed_actions, action_ids,
-                                          outbox_items, outbox_ids, actions_failed, mout);
+                                          outbox_items, outbox_ids, actions_failed, mout, bs("user_text"));
     json mind_out = json::object();
     if (cfg_.mind_state) {
         if (!roleplay) {

@@ -196,6 +196,10 @@ Config Config::load(const std::string& home_override, const std::string& host_ov
             d("standby_thunder_prob", c.standby_thunder_prob);
             d("standby_message_prob", c.standby_message_prob);
             d("standby_insomnia_prob", c.standby_insomnia_prob);
+            s("phone_runtime_url", c.phone_runtime_url);
+            i("planner_max_tools", c.planner_max_tools);
+            d("planner_timeout_sec", c.planner_timeout_sec);
+            d("phone_action_timeout_sec", c.phone_action_timeout_sec);
             s("cors_origins", c.cors_origins);
             s("default_thread_kind", c.default_thread_kind);
             s("mock_script_path", c.mock_script_path);
@@ -258,6 +262,10 @@ Config Config::load(const std::string& home_override, const std::string& host_ov
     if (env_present("GALAXY_STANDBY_MESSAGE_PROB")) c.standby_message_prob = parse_double(env_str("GALAXY_STANDBY_MESSAGE_PROB"), c.standby_message_prob);
     if (env_present("GALAXY_STANDBY_INSOMNIA_PROB")) c.standby_insomnia_prob = parse_double(env_str("GALAXY_STANDBY_INSOMNIA_PROB"), c.standby_insomnia_prob);
     if (env_present("GALAXY_STANDBY_SEED")) c.standby_seed = static_cast<int64_t>(parse_double(env_str("GALAXY_STANDBY_SEED"), static_cast<double>(c.standby_seed)));
+    env_s("GALAXY_PHONE_RUNTIME_URL", c.phone_runtime_url);
+    if (env_present("GALAXY_PLANNER_MAX_TOOLS")) c.planner_max_tools = parse_int(env_str("GALAXY_PLANNER_MAX_TOOLS"), c.planner_max_tools);
+    if (env_present("GALAXY_PLANNER_TIMEOUT_SEC")) c.planner_timeout_sec = parse_double(env_str("GALAXY_PLANNER_TIMEOUT_SEC"), c.planner_timeout_sec);
+    if (env_present("GALAXY_PHONE_ACTION_TIMEOUT_SEC")) c.phone_action_timeout_sec = parse_double(env_str("GALAXY_PHONE_ACTION_TIMEOUT_SEC"), c.phone_action_timeout_sec);
     env_s("GALAXY_PLUGIN_API_KEY", c.api_key);
     env_s("GALAXY_PLUGIN_CORS_ORIGINS", c.cors_origins);
     env_s("GALAXY_MAIN_PROVIDER", c.main_provider);
@@ -304,6 +312,13 @@ Config Config::load(const std::string& home_override, const std::string& host_ov
     c.standby_thunder_prob = clampd(c.standby_thunder_prob, 0.0, 1.0);
     c.standby_message_prob = clampd(c.standby_message_prob, 0.0, 1.0);
     c.standby_insomnia_prob = clampd(c.standby_insomnia_prob, 0.0, 1.0);
+    c.phone_runtime_url = trim(c.phone_runtime_url);
+    while (!c.phone_runtime_url.empty() && c.phone_runtime_url.back() == '/') c.phone_runtime_url.pop_back();
+    if (c.phone_runtime_url.empty()) c.phone_runtime_url = "http://127.0.0.1:18094";
+    if (c.planner_max_tools < 1) c.planner_max_tools = 1;
+    if (c.planner_max_tools > 16) c.planner_max_tools = 16;
+    c.planner_timeout_sec = clampd(c.planner_timeout_sec, 5.0, 120.0);
+    c.phone_action_timeout_sec = clampd(c.phone_action_timeout_sec, 10.0, 300.0);
     c.ensure_dirs();
     {
         std::error_code ec;
@@ -365,6 +380,8 @@ json Config::to_public() const {
                     {"timeout", weather_timeout}, {"ttl_sec", weather_ttl_sec}};
     j["standby"] = {{"thunder_prob", standby_thunder_prob}, {"message_prob", standby_message_prob},
                     {"insomnia_prob", standby_insomnia_prob}, {"seed", standby_seed}};
+    j["planner"] = {{"max_tools", planner_max_tools}, {"timeout_sec", planner_timeout_sec}};
+    j["phone_runtime"] = {{"url", phone_runtime_url}, {"action_timeout_sec", phone_action_timeout_sec}};
     j["api_key_set"] = !api_key.empty();
     j["cors_origins"] = cors_origins;
     return j;

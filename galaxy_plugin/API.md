@@ -405,17 +405,23 @@ default (`auto|upstream|local|mock`).
 - Typical external adapter loop: deliver inbound platform message to `/api/ingress/{platform}` → if `queued`, it waits on the phone; when the AI takes/looks at the phone it is delivered and can be answered with `phone_reply` (Outbox item) → adapter polls `/api/outbox?status=pending` and calls `/api/outbox/{id}/deliver` with the real transport receipt. If the phone is already held, ingress triggers the AI immediately and the reply/outbox comes back in the same response.
 
 ### DSH bridge endpoints
-- `POST /api/dsh/prepare` `{thread_id,text,user_id?,session_id?,event_id?,roleplay?,cues?,idempotency_key?,platform?:"dsh",title?}`:
-  ensures thread; appends `user_message` idempotently (if `idempotency_key` matches an existing event, reuse it and skip duplicate memory extraction); runs memory extraction + L4 + prompt compile; stores prompt version; returns
+- `POST /api/dsh/prepare` `{thread_id,text,user_id?,session_id?,event_id?,roleplay?,cues?,idempotency_key?,platform?:"dsh",title?, layered?, zero_tool?}`:
+  ensures thread; appends `user_message` idempotently (if `idempotency_key` matches an existing event, reuse it and skip duplicate memory extraction); runs memory extraction + L4 + prompt compile (when the corresponding memory-maintenance flags are on, also fills `daily`/`l4_core`/`mind`/`kb` like `/api/chat`); stores prompt version; returns
   `{ok:true,thread_id,user_event_id,prompt_event_id,roleplay,role,cues,ignored_cues,
     sections:[{name,title,text,chars,hash}],system,messages,hash,chars,estimated_tokens,
-    l4,memory_search,memory_writes,memory_skipped,self_state,warnings}`.
-  Does not call a model. `user_event_id`/`prompt_event_id` are null if reused? They are always
-  the ids (existing or new); `reused:true` when idempotent replay.
-- `POST /api/dsh/observe` `{thread_id,text,model?,provider?,session_id?,event_id?,idempotency_key?,roleplay?}`:
+    l4,memory_search,memory_writes,memory_skipped,self_state,warnings,
+    daily,l4_core,mind,kb,last_maintenance,zero_tool}`.
+  `zero_tool:true` forces `layered:true` for the compiled contract; `daily/l4_core/mind/kb` are objects (empty `{}` when flags off/roleplay); `last_maintenance` is `{world_update,doing,blocked,occurred_at}` of the thread's latest `maintenance_result` or `null`. `phone` (held) includes `screen/screen_title/screen_lines/app`. Does not call a model. `user_event_id`/`prompt_event_id` always the ids (existing or new); `reused:true` when idempotent replay.
+- `POST /api/dsh/turn` `{thread_id,user_text?,thought?,doing?,speech?,session_id?,roleplay?,memory_writes?,citations?}`:
+  **zero-tool main-AI turn bridge**: writes `mind_thought` (when `doing` non-empty), runs the maintenance layer (LLM `planner` translation → maintenance tools + Phone Runtime `phone_action`; rule planner fallback; roleplay simulation), writes `maintenance_result` and action/ledger/outbox events; stores `memory_writes` via `store_memory_items_locked` (`origin:"dsh_model"`, sensitive filtering, roleplay isolation) and validates `citations`; **never writes `assistant_message`**. Returns
+  `{ok:true,thread_id,no_action?,thought,doing,speech,consciousness_speech,blocked,unhandled,missing,
+    world_update,scene_description,tools:[{tool,ok,observation,params,action?}],maintenance,environment,phone,
+    memory_writes,memory_skipped,memory_ids,citations,citation_details,unknown_citations,event_ids,planner,warnings}`.
+  `speech` = `blocked ? scene_description/world_update : (speech || world_update)`; `tools` normalizes phone steps to `phone.<action>` with an `action` field. When `doing` is empty but `memory_writes` is non-empty, only memory writes happen (`no_action:true`); when both empty it is a pure-chat no-op (`no_action:true`).
+- `POST /api/dsh/observe` `{thread_id,text,model?,provider?,session_id?,event_id?,idempotency_key?,roleplay?,maintenance_line?,user_text?}`:
   records DSH assistant speech as an `assistant_message` event (producer `dsh`) and a `speech`
-  action in the ledger; creates the thread if missing; idempotent by `idempotency_key`; returns
-  `{ok:true,thread_id,event_id,action_id,reused,self_state}`.
+  action in the ledger; creates the thread if missing; idempotent by `idempotency_key`; on first write runs DSH turn-end hooks: `runtime_.on_turn_end` (L1/L2/L3, day settlement, standby, agent tick when enabled) with `user_text`/`maintenance_line` (body or fallback to latest `user_message`/`maintenance_result`), `mind_.apply_time()` when mind state is on and not roleplay, and `runtime_.tick()` when maint agents + autorun are on (deduped against on_turn_end's tick); idempotent replay skips all hooks. Returns
+  `{ok:true,thread_id,event_id,action_id,reused,self_state,event_ids,tier?,mind?,tick?}`.
 
 ### Local worker
 - `GET /api/local/worker` → `{ok:true,status:{enabled,provider_configured,base_url,model,mode,recent_jobs},jobs:[...],jobs_total}`.
@@ -578,16 +584,16 @@ Defaults: home `~/.galaxy-person`, host `127.0.0.1`, port `18083`, upstream
 
 ## 4. DSH plugin (`dsh-galaxy-person`)
 
+> **2026-12-27 current default**: zero-tool main AI (`zeroToolMainAI:true`) + maintenance-layer AI action translation. The plugin registers **no `galaxy_*` tools** and the isolated profile's `galaxy` preset (also overriding standard/ptc/minimal/cordis) mounts only `persona` + `compaction` (no model tools). Main AI emits `{thought,doing,speech,memory_writes?,citations?}` JSON; the plugin's `llm/stream` interceptor (a) calls the main model with no tools and optional `model-assignments.main` provider/model/effort override, (b) parses the JSON, (c) calls `POST /api/dsh/turn` for `doing`/`memory_writes`, feeds the maintenance observation (world update/tools/phone screen/blocked) back as data, loops up to `maxMaintenanceRounds` (default 4), and streams a clean text chunk sequence. The main prompt section is refreshed in `system-prompt/assemble` from the current `agent/inbox/claimed` user message (DSH assembles before `agent/pre-step` and appends `user/message` afterwards; a pending flag skips the duplicate pre-step prepare). New prompt sections: `l4_core`（灵魂核心）, `mind`（精神状态）, `kb`（知识库检索）, `daily`（L1/L2/L3 当日上下文）, `last_maintenance`（上一轮维护层结果）; held phone shows App/title/≤6 screen lines. The old 24-tool (or 12-tool layered) surface remains only when `zeroToolMainAI:false` is set explicitly (compat tests). `model-assignments` includes the maintenance `planner` role (10 agents total); `main.mode='model'` takes effect in `llm/stream` (falls back to the DSH selection on errors). See `docs/LAYERED_MIND.md` and `PROJECT_MASTER_AUDIT.md`.
+
 - `package.json`: `dsh.bundle.patch` + `dsh.client` (web, immediately, inject layout/sidebar).
 - `cordis.patch.yml`: insert row `galaxy-person`, name `dsh-galaxy-person`, config
-  `{backendUrl:'http://127.0.0.1:18083', autoStart:true, binaryPath:'', home:'', layered:false}`.
-  `layered:true` (or env `GALAXY_LAYERED_MIND=1`) switches to the consciousness/maintenance
-  layered mode: the agent gets only `galaxy_mind_turn` + read-only projections (11 tools) and the
-  prompt uses the `【分层意识/维护层契约】` instead of `【工具契约】`; see `docs/LAYERED_MIND.md`.
+  `{backendUrl:'http://127.0.0.1:18083', autoStart:true, binaryPath:'', home:'', zeroToolMainAI:true, layered:true, promptMaxChars:6000, maxMaintenanceRounds:4, maintenanceTurnTimeoutMs:120000}`.
+  `zeroToolMainAI:false` restores the legacy tool surface (24 tools, or 12 in layered mode) and old contracts for compatibility/testing; see `docs/LAYERED_MIND.md`.
 - `engines`: `{"node": ">=20", "dsh": ">=0.2.0-0 || ^0.3.0-0"}` (plus `dsh.compatibility` with the
   same range/modes) so the DSH plugin UI can evaluate compatibility instead of showing
   "incompatible".
-- `index.js` (Host):
+- `index.js` (Host): `inject=['tools']`; zero galaxy tools by default; `/api/galaxy` proxy; `llm/stream` zero-tool orchestration; `agent/inbox/claimed` + `system-prompt/assemble` + `agent/pre-step` prepare cache; `systemPrompt.section`; `assistant/message`/`session/event` observe with `maintenance_line/user_text`; auto-start; phone runtime manager; legacy tool registrations only when `zeroToolMainAI:false`.
   - optional `webServer` prefix route `/api/galaxy` proxying to the C++ backend. The handler
     enforces its **own same-origin guard** (`Origin`/`Referer` host must equal the request `Host`;
     cross-origin browser calls → `403 ORIGIN_FORBIDDEN` before reaching the backend), independent

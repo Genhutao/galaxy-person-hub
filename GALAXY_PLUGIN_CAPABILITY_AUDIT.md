@@ -1,5 +1,13 @@
 # Galaxy Person Hub · 能力逐项审计（"是否每一项都用心完成且具备充分细节？"）
 
+> **更新（2026-12-27）**：用户硬性要求“主 AI 零工具，所有工具调用全部由维护层 AI 根据主 AI 动作意图翻译”已落地，本审计中 #12/#18/§4 关于“默认 21 工具 / layered 默认关闭 / 维护层是关键词规则 planner / 真实 DSH 宿主未实跑 / 分层/时间天气待机未在真实 DSH 跑”等历史描述**已过时**，以 [`PROJECT_MASTER_AUDIT.md`](PROJECT_MASTER_AUDIT.md) §0.1、[`GALAXY_PLUGIN_ACCEPTANCE.md`](GALAXY_PLUGIN_ACCEPTANCE.md) §4.13、[`galaxy_plugin/docs/LAYERED_MIND.md`](galaxy_plugin/docs/LAYERED_MIND.md) §0 为准：
+> - 主 AI 零工具（DSH 零工具 preset + 插件 0 `galaxy_*` 工具 + `llm/stream` 空 tools 兜底；旧 24/12 工具仅显式 `zeroToolMainAI:false` 兼容）；
+> - 维护层 LLM `planner` 把 doing 翻译为维护工具(28)+Phone Runtime 动作(22)，失败回退规则 planner；手机/浏览器/B站/QQ 重工具由维护层执行；
+> - DSH `llm/stream` 多轮闭环 + 提示装配时序修复（`agent/inbox/claimed` + `system-prompt/assemble`）+ `dsh_prepare/observe/turn` 补全 L4/精神/KB/当日层/turn-end hooks；模型分配 `main`/`planner` 生效；
+> - 真实隔离部署（真实模型 + Phone Runtime + 浏览器）已实测搜索→点开→首屏→下滑与睡眠连续性；DSH mock 51 项；P1 计划缺口（经验注入/Manager LLM/L4-KB key ids/L3 LLM）见 §0.1 更新。
+> - 仍未做（如实保留）：通知分拣/权限沙盒/免打扰/视觉预读/多设备、L4 审批 UI 表单、本地 worker 真模型、QQ 真实登录收发、`PROGRAM_DETAIL_REGRESSION` §5 历史技术债。
+
+
 > 日期：2026-12-21｜对应提交：`5b6b2d4` 之后的本轮（设备门控/能力补全，见 §6）
 > 结论先说：**核心能力是深实现、有代码/契约/测试/真实模型四层证据；但不能说"每一项都同等完整"**。有 3 类必须如实标注：① 明确预留未接线（KB、auto_consolidate）；② 有边界的能力（世界为单 agent 符号场景：旧紧凑房间 + 分层模式的家/街道固定锚点与动态道具；世界时钟为模拟时钟、天气依赖外部 Open-Meteo、睡眠待机为同步启发式循环；无内置 3D、无内置真实平台网络传输、非向量记忆检索；分层维护层为关键词规则 planner）；③ 本环境未实测项（真实本地模型、DSH 面板实景视觉、POSIX HTTPS、真实打雷天气/真实手机持续震响）。本文件逐项给出证据与缺口，不用"全部完成"一笔带过。
 

@@ -103,6 +103,13 @@ struct Config {
     double standby_message_prob = 0.6;
     double standby_insomnia_prob = 0.12;
     int64_t standby_seed = 0;
+    // Maintenance-layer LLM action translator (planner) + Phone Runtime sidecar.
+    // Defaults keep the rule planner and standard sidecar URL; the LLM planner
+    // only activates when a `planner` model is assigned in model-assignments.
+    std::string phone_runtime_url = "http://127.0.0.1:18094";
+    int planner_max_tools = 8;
+    double planner_timeout_sec = 40.0;
+    double phone_action_timeout_sec = 120.0;
     std::string default_thread_kind = "conversation";
 
     std::string mock_script_path;

@@ -4,6 +4,17 @@
 `http://127.0.0.1:18083`）。DSH 仍是对话宿主；人格、关系、世界、记忆、动作账本、
 Outbox 和事件日志由 Hub 统一保存，插件只做适配与展示。
 
+## 2026-12-27 当前架构（优先于下文历史描述）
+
+- **零工具主 AI（默认）**：`zeroToolMainAI: true` 时不注册任何 `galaxy_*` 工具；隔离 profile 的 `galaxy` preset（`preset-standard/ptc/minimal/cordis` 同为零工具）仅挂 `persona` + `compaction`。主 AI 只输出 JSON `{thought, doing, speech, memory_writes?, citations?, internal_notes?}`，`doing` 是自然语言动作意图；不得调用/输出工具。
+- **维护层 AI 行动翻译**：Hub `ModelBridge` 新增 `planner` 角色；`/api/dsh/turn` 把 `doing` 交给 planner LLM → 工具计划（28 维护工具 + Phone Runtime 22 动作）→ 执行；planner 未配置/失败/坏 JSON 回退关键词规则 planner；连续多步由主 AI 下一轮 `doing` 驱动。
+- **`llm/stream` 编排**：拦截 DSH 主请求（system 含 `【Galaxy 人格中枢】`）→ 主 AI 零工具调用（可按 `model-assignments.main` 覆盖 provider/model/effort）→ 解析 JSON → `doing`/`memory_writes` 非空时 `POST /api/dsh/turn` → 把维护层观测（世界变化/工具/手机屏幕/blocked）作为数据回灌主 AI → 最多 `maxMaintenanceRounds`（默认 4）轮 → 输出干净文本 chunk 流。维护层失败/被拦截必须如实说明。
+- **提示装配时序**：`agent/inbox/claimed` 记住当前用户消息；`system-prompt/assemble` 先 prepare 当前轮并刷新 `galaxy-person` 段（否则 DSH 在 pre-step 前组装系统提示会首轮无提示/滞后一轮）；随后 `agent/pre-step` 通过 pending 标记跳过重复 prepare。
+- **新增提示段**：`l4_core`（灵魂核心）、`mind`（精神状态）、`kb`（知识库检索）、`daily`（L1/L2/L3 当日上下文）、`last_maintenance`（上一轮维护层结果）；held 手机显示 App/屏幕标题/≤6 行屏幕内容。默认 `promptMaxChars` 6000（隔离部署 5800）；零工具合同永不裁剪。
+- **DSH turn-end**：`POST /api/dsh/observe` 首次写入后触发 `runtime_.on_turn_end`（L1/L2/L3/待机/日切/agent tick）、`mind_.apply_time()`、`runtime_.tick()`（autorun 时，去重）；`/api/dsh/turn` 不写 `assistant_message`。
+- **模型分配**：`main` + 10 个维护层 agent（含 `planner`）均可在「模型与 Agent」面板选择当前模型列表中的模型与思考强度；`main.mode='model'` 在 `llm/stream` 生效；环境重置保留模型分配。
+- **测试**：DSH mock `51 passed`；Python 全量（见 `PROJECT_MASTER_AUDIT.md`/打包说明）；C++ 新增 `test_planner_translation.py`、`test_dsh_zero_tool.py`、`test_p1_plan_gaps.py`。`zeroToolMainAI: false` 仅保留旧工具面兼容测试。
+
 ## 功能
 
 - **默认 21 个 `galaxy_*` 工具**（旧 20 工具 + 只读 `galaxy_environment`）：
@@ -138,7 +149,7 @@ Outbox 和事件日志由 Hub 统一保存，插件只做适配与展示。
 2. 安装 `dsh-galaxy-person/` 为 DSH bundle（由管理员在「插件」中安装/启用），重启或热加载后
    新开一个会话。`cordis.patch.yml` 插入行 `galaxy-person`，默认配置：
    `backendUrl: http://127.0.0.1:18083`、`autoStart: true`、`binaryPath: ''`、`home: ''`、
-   `layered: false`（设为 `true` 启用意识层/维护层分层模式）。
+   `layered: true`、`zeroToolMainAI: true`、`promptMaxChars: 6000`、`maxMaintenanceRounds: 4`（零工具主 AI + 维护层 AI 行动翻译为默认；旧工具面需显式 `zeroToolMainAI: false`）。
 3. 打开侧边栏「Galaxy 人格」查看状态与事件；在对话中直接说话，模型会在需要时调用
    `galaxy_*` 工具；也可用面板直接操作 Hub。
 
@@ -152,7 +163,11 @@ Outbox 和事件日志由 Hub 统一保存，插件只做适配与展示。
 | `binarySha256` | `GALAXY_PERSON_BIN_SHA256` | 显式 `binaryPath` 的固定 SHA-256；不配则仅告警。内置 `bin/galaxy_person.exe` 始终强制校验 `bin/galaxy_person.exe.sha256` |
 | `home` | `GALAXY_PERSON_HOME` | 传给 `--home` 的数据目录；空则用工作区 `<repo>/.galaxy-person`（避免沙箱子进程写 `~/.galaxy-person`） |
 | `apiKey` / `api_key` | `GALAXY_PLUGIN_API_KEY` | 后端要求鉴权时发送 `X-Galaxy-Key`（不会暴露给页面） |
-| `layered` | `GALAXY_LAYERED_MIND` | `true`/`1` 启用分层意识/维护层：agent 只有 `galaxy_mind_turn` + 只读投影（11 工具），prompt 用分层契约与 `【周围环境】`；默认 `false`（21 工具 + 旧契约） |
+| `zeroToolMainAI` | `GALAXY_ZERO_TOOL_MAIN_AI` | 默认 `true`：不注册任何 `galaxy_*` 工具，主 AI 只输出 thought/doing/speech；`0`/`false` 恢复旧工具面（仅兼容测试） |
+| `layered` | `GALAXY_LAYERED_MIND` | 默认 `true`：prepare 发送分层/零工具契约并启用 `【周围环境】`；`zeroToolMainAI:false` 时旧分层工具面（12 工具）随之为 `layered:true` |
+| `promptMaxChars` | — | 系统提示段预算，默认 `6000`（隔离部署 5800；合同永不裁剪） |
+| `maxMaintenanceRounds` | — | 零工具多轮维护循环上限，默认 `4` |
+| `maintenanceTurnTimeoutMs` | — | 单次 `/api/dsh/turn` 超时，默认 `120000` |
 | `prepareTimeoutMs` | — | pre-step 准备超时，默认 `900` |
 | `sectionOrder` | — | 系统提示段顺序，默认 `10360`（在部署人格后缀 `10200` 之后） |
 

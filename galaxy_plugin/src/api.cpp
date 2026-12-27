@@ -841,6 +841,9 @@ int run_server(Config cfg) {
     POST("/api/dsh/prepare", [&hub](const httplib::Request& req, httplib::Response& res) {
         send_json(res, 200, hub.dsh_prepare(parse_body(req)));
     });
+    POST("/api/dsh/turn", [&hub](const httplib::Request& req, httplib::Response& res) {
+        send_json(res, 200, hub.dsh_turn(parse_body(req)));
+    });
     POST("/api/dsh/observe", [&hub](const httplib::Request& req, httplib::Response& res) {
         send_json(res, 200, hub.dsh_observe(parse_body(req)));
     });
