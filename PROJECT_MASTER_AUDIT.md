@@ -67,9 +67,28 @@
 - ⚠️ **Context L3 LLM（可选）**：本轮未加；L2 LLM 已注入 experience；L3 仍确定性规则聚合（计划允许“规则/可选 LLM”）。已如实记录，不冒充完成。
 
 ### P2：仍未做（如实保留，不遗忘）
-- 手机兼容优化路线：通知分拣 agent、权限沙盒、免打扰/优先级唤醒、视觉预读缓存、多设备隔离（`PHONE_COMPATIBILITY_PLAN.md` §9）。
+- 手机兼容优化路线：通知分拣 agent、权限沙盒、免打扰/优先级唤醒、视觉预读缓存、多设备隔离（`PHONE_COMPATIBILITY_PLAN.md` §9）；本轮已独立 QQ 桥并支持自动下载 QQ/NeroNet，但未做真实安装/注入/登录绑定验证。
 - L4 审批申请 UI 表单（计划 P5 可选）；`parked LLM 重试`（当前 fail-closed/规则回退已记录）；本地 worker 真模型端点实跑；QQ 真实登录/收发（安全策略：需专用小号+扫码+用户确认注入）；`PROGRAM_DETAIL_REGRESSION` §5 历史技术债（phone_reply 幂等边界、ingress 去重、CSRF 默认、hub_chat 拆分/迁移框架等）。
 - 真实 planner 对“什么都别管直接睡”仍优先连续性（安全优先，非缺陷但记录）；`llm/stream` 合成流无 usage/replayState；首轮 Hub 宕机时 prompt 无 marker 会回退 `next()`（仍零工具由 preset 保证，但无维护层闭环）。
+
+---
+
+
+## 0.2 独立程序化 + QQ 桥独立隔离包（2026-12-28）
+
+**用户本轮要求**：① QQ 登录桥接管理做成**单独隔离打包程序**，最好自动下载最新版 QQ 及适配注入器（NeroNet），暂不做 UI；② 整个程序改为**独立程序**（不必做进 DSH），纠正此前因 DSH 做的妥协；只做高精度后端，最后简明报告。详细架构/接口：[`STANDALONE_BACKEND_PLAN.md`](STANDALONE_BACKEND_PLAN.md)；验收证据：[`STANDALONE_ACCEPTANCE.md`](STANDALONE_ACCEPTANCE.md)。
+
+### 已交付
+- **`galaxy_standalone/` 独立后端**：不依赖 DSH 的 Python 编排+网关（默认 18096）；原生零工具主循环（Hub `/api/turn/prepare` → 直接 Provider LLM（无 tools）→ `/api/turn` 维护层 LLM planner/规则执行 → 观测回灌 → 最终 speech → `/api/turn/observe`）；OpenAI 兼容 `/v1/chat/completions`（非流式+标准 SSE）/`/v1/models` 与原生 `/api/standalone/chat`（JSON+SSE）/`status`/`config`；模型/Provider/Agent 配置与 key 掩码/0600 私有配置/环境变量注入；服务编排（Hub/Phone/QQ/Gateway 启动、健康、state、只杀自有进程的 stop、doctor、detach）；无 UI。打包：`dist/galaxy-standalone-1.0.0.zip`（含 Hub exe、Phone Runtime、QQ Bridge、standalone、run.cmd/README/config 示例；不含 key/数据/NeroNet/QQ/yt-dlp）。
+- **`galaxy_qq_bridge/` QQ 桥独立隔离包**：独立 CLI/HTTP 服务（默认 18095），可单独运行；官方 QQ pcConfig 最新版解析（实测 9.9.38）→ 下载/`.part` 防转正/重试/sha256/Authenticode 校验 → 官方 CDN 403/失败自动回退 `Rodert/qq-versions` 镜像（SHA256SUMS 严格校验、记录 source/selected_version）；检测已安装 QQ（版本 9.9.20/路径 E:\QQ\QQ.exe）；**仅当无 QQ 进程运行时静默 `/S` 安装**，QQ 运行中只下载并标 `pending_install/reason:"qq_running"`，绝不结束/注入用户 QQ；NeroNet 最新版自动下载/`SHA256SUMS` 校验/首次安全解压(防 zip-slip)/已有安装走官方 `upgrade` 保留 data；Node 检测；Win32 纯 Toolhelp/PrintWindow QR 截取（无 PIL、无 cmd 闪窗）；安全启停（默认仅 `-AdminPid` 待机；仅 `confirm_inject:true`+`bot_pid` 才 `-BotPid`）；OneBot 事件转发（Phone Runtime `/qq/onebot`，失败回退 Hub `/api/ingress/qq`）与 `/onebot/call` token 代理；HTTP API/CLI；不含/不提交 NeroNet/QQ 二进制。打包：`dist/galaxy-qq-bridge-1.0.0.zip`（纯源码+README+run.cmd+config 示例）。
+- **Phone Runtime 委托**：新增 `qq_bridge_client.py`；`GALAXY_QQ_BRIDGE_URL`/`--qq-bridge-url` 设置时 QQ 管理/OneBot 出站委托独立桥，未设置时保留旧内嵌 `NeroNetManager`（旧测试不变）。
+- **C++ Hub 去 DSH 妥协**：新增直接 Provider 目录（`/api/model-providers`、`/api/models`；base_url+api_key_env，不存/不返回明文 key；直接路由 `model_direct`）；`bridge.enabled` 默认 **false**、默认 bridge URL 空（DSH 插件仍可显式启用）；新增通用 `/api/turn/prepare`、`/api/turn`、`/api/turn/observe`（standalone 平台、生产者为 standalone、事件 `turn_prepare`/`turn_observe`、`external_history` 支持）；`prompt.cpp` 原生 **零工具输出契约**（无 DSH 字样/无具体工具名；约束段 DSH 措辞中性化）；环境/运行时重置保留 providers/assignments。旧 `/api/dsh/*`、DSH 插件保留兼容。
+- **测试**：C++ 新增 `tests/test_standalone_core.py`（5：Provider API/密钥安全、直连主模型+planner 无 DSH bridge、直连失败回退 upstream、通用 prepare 零工具契约、external_history+turn+observe hooks）；QQ 独立桥 `tests/test_qq_bridge.py`（44）；standalone `tests/test_standalone.py`（41 + 1 集成，默认 skip / 环境变量启用）；Phone Runtime 15 项不变；旧 221 项全过。最终全量见 `STANDALONE_ACCEPTANCE.md`（306 passed, 1 skipped（集成测试单独启用时 1 passed））。
+- **真实部署验证**（本机，真实 opendesign/amr-link 上游 + 真实 Phone Runtime + 真实 Chrome/Playwright + 真实 QQ Bridge）：
+  - 独立后端（临时隔离 home/alt ports）：`/v1/chat/completions` 非流式 2.8s 干净回复、SSE 2.8s；原生 `/api/standalone/chat` 手机浏览器多步 38.4s（rounds=5；tools take_phone/open_app/browser.search/open_result；planner=llm opendesign/deepseek-v4-flash；回复准确转述首屏 Python Release 3.12.0 内容）；同线程跟进下滑 8.5s 准确转述第 2 屏页脚/下载项；Hub 事件全部 standalone 生产/主题，无 DSH 事件；Hub bridge=false、provider 直连。
+  - 最终部署（打包解压）：`I:\AI-myfish-2\standalone-app` + home `I:\AI-myfish-2\standalone`，标准端口 Hub 18093 / Phone 18094 / QQ Bridge 18095 / Gateway 18096；干净状态 events=2/threads=0/actions=0/outbox=0、手机在桌上、模型分配保留；最终验证真实聊天 4.1s、手机浏览器搜索 33.8s（前三条真实标题）后已重置干净；旧隔离 DSH 与旧 NeroNet 已停止，用户个人 QQ 进程 9 个未触碰。
+  - QQ Bridge：真实状态（QQ 9.9.20 → 最新 9.9.38，运行中，更新可用；Node 22；隔离目录）；真实 `ensure --neronet-only` 下载/校验/解压 NeroNet 2.3.3 成功；真实 OneBot 事件经桥转发 Phone Runtime → 未读红点 1 → Phone Runtime 转 Hub ingress → Hub 直连模型生成回复 → Outbox qq pending（等待 OneBot 绑定/启动）；`/onebot/call` 离线结构化 `onebot_token_missing`；`/qq/qr` 安全返回 `qq_window_not_found`（当前 QQ 已登录无登录窗）；未启动/未注入/未安装（QQ 运行中，安全门控）。
+  - 诚实边界：① 本机 DeepSeek 官方 key 余额不足（HTTP 402），真实 E2E 改用可用的 opendesign provider（真实 key 私有存储/不泄露）；② 官方 QQ 下载 `qqdl.gtimg.cn` 在当前代理环境返回 403；镜像回退能解析并开始下载，但 GitHub 314MB 资产实测 ~85KB/s（需 >60 分钟），未完成真实 300MB 下载/安装（回退/校验/镜像规则由离线测试覆盖；`.part` 已清理）；③ 真实 QQ 安装/注入/扫码 QR 未执行（当前个人 QQ 运行中、为避免风险不碰；自动安装设计为 QQ 运行中只下载不安装，需用户退出 QQ 后显式 `ensure`）；④ 真实 OneBot 桥未启动/绑定（无 token，安全待机未启动），故 QQ 出站 pending；⑤ 无 UI（按要求）；⑥ 环境 quirk：从工作区启动的 native `galaxy_person.exe` 写 `I:` 下非工作区路径会被环境策略拒绝，最终部署使用 `I:\AI-myfish-2\standalone-app\bin\galaxy_person.exe` 并在启动器预创建 `<home>/data/hub/data`（已修，正常用户环境无此限制）。
 
 ---
 

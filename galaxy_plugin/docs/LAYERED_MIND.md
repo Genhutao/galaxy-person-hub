@@ -4,7 +4,9 @@
 > 第二轮扩展：**世界时间（模拟时钟）+ 网络同步天气 + 睡眠待机循环**（睡着后维护层待机到早上，可能因打雷/手机响/失眠概率性醒来），以及**角色扮演分层模拟不改世界**。
 > 实现：`src/maintenance.cpp`、`src/envtime.cpp`、`prompt.cpp`、`hub_chat.cpp`、DSH、Web UI；验收数据见 `GALAXY_PLUGIN_ACCEPTANCE.md` §4.10/§4.11。
 
-## 0. 当前实现更新（2026-12-27；优先于下文旧描述）
+## 0. 当前实现更新（2026-12-27/28；优先于下文旧描述）
+
+- **独立后端（2026-12-28）**：主运行路径已改为 `galaxy_standalone`（无 DSH）：原生零工具主循环 + Provider 直连 + 通用 `/api/turn/prepare|turn|observe` + 原生零工具输出契约；QQ 桥为独立隔离包 `galaxy_qq_bridge`（自动准备 QQ/NeroNet/安全门控/OneBot）；C++ Hub `/api/model-providers` 直连 Provider、`bridge.enabled` 默认 false；DSH 插件保留为可选适配器。详见 `STANDALONE_ACCEPTANCE.md`。
 
 - **主 AI 真正零工具**：用户硬性要求“不给主 AI 任何工具能力；所有工具调用全靠维护层 AI 根据主 AI 的动作意图翻译”已落地。
   * DSH 隔离 profile 默认 `zeroToolMainAI: true`：插件不注册任何 `galaxy_*` 工具；`galaxy` preset（默认）及被覆盖的 `standard/ptc/minimal/cordis` 只挂 `persona` + `compaction`，无模型工具；`llm/stream` 再以 `tools` 空调用主模型兜底。旧 24/12 工具面仅在显式 `zeroToolMainAI:false` 时保留（兼容测试）。

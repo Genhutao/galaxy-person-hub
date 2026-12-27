@@ -1346,7 +1346,7 @@ json PersonHub::model_assignments() {
     std::lock_guard<std::recursive_mutex> lock(mu_);
     return json{{"ok", true}, {"assignments", models_.get()},
                 {"agents", ModelBridge::agent_names()},
-                {"note", "模型列表来自当前 DSH 模型目录（GET /api/galaxy/_dsh/models）。未给某维护 agent 指定模型时该 agent 使用内置确定性规则；指定后通过 DSH Host 桥接调用所选模型，失败自动回退规则（评审失败则 fail-closed 不放行）。"}};
+                {"note", "模型可由 /api/model-providers 配置直接 Provider 目录（base_url + api_key_env；独立后端默认），或经 DSH Host 桥接（旧模式）。未给某维护 agent 指定模型时使用内置确定性规则；指定后调用所选模型，失败自动回退规则（评审失败则 fail-closed 不放行）。"}};
 }
 
 json PersonHub::set_model_assignments(const json& body) {
@@ -1359,6 +1359,32 @@ json PersonHub::set_model_bridge_config(const json& body) {
     std::lock_guard<std::recursive_mutex> lock(mu_);
     json out = models_.set_bridge(body);
     return json{{"ok", true}, {"bridge", out["bridge"]}};
+}
+
+json PersonHub::model_providers() {
+    std::lock_guard<std::recursive_mutex> lock(mu_);
+    return models_.model_providers_public();
+}
+
+json PersonHub::set_model_providers(const json& body) {
+    std::lock_guard<std::recursive_mutex> lock(mu_);
+    json out = models_.set_model_providers(body);
+    if (!jbool(out, "ok", true)) {
+        throw ApiError(400, jstr(out, "code", "bad_request"), jstr(out, "error", "invalid model providers"));
+    }
+    return out;
+}
+
+json PersonHub::models_catalog() {
+    std::lock_guard<std::recursive_mutex> lock(mu_);
+    json prov = models_.model_providers_public();
+    json assign = models_.get();
+    json upstream = {{"configured", cfg_.upstream_configured()},
+                     {"base_url", cfg_.upstream_base_url},
+                     {"model", cfg_.upstream_model}};
+    return json{{"ok", true}, {"providers", prov.value("providers", json::array())},
+                {"upstream", upstream}, {"assignments", assign},
+                {"bridge", assign.value("bridge", json::object())}};
 }
 
 json PersonHub::reset_runtime_data(const json& body) {
@@ -1378,7 +1404,7 @@ json PersonHub::reset_runtime_data(const json& body) {
     try {
         db_.transaction([&]() {
             for (const char* t : tables) db_.exec(std::string("DELETE FROM ") + t);
-            db_.exec("DELETE FROM env_kv WHERE key NOT IN ('clock','model_assignments')");
+            db_.exec("DELETE FROM env_kv WHERE key NOT IN ('clock','model_assignments','model_assignments_explicit','model_providers')");
             db_.exec("UPDATE world_objects SET location='desk', state_json='{\"unread\":0,\"screen\":\"home\",\"app\":\"\",\"screen_lines\":[]}' WHERE id='phone'");
             db_.exec("UPDATE mm_mind_state SET energy=70,focus=65,irritability=20,visual_clarity=85,intoxication=0,"
                      "vision_blur=0,reason='reset',hour_bucket='',version=1");

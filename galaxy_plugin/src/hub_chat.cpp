@@ -638,7 +638,8 @@ json PersonHub::chat_impl_locked(const ChatParams& p) {
     if (prov_req.rfind("route:", 0) == 0) route_key = p.provider.substr(6);
     else if (route_key.empty() && (prov_req.empty() || prov_req == "auto")) route_key = models_.main_route_key();
     bool routed_done = false;
-    if (!route_key.empty() && models_.bridge_enabled()) {
+    const std::string route_mode = route_key.empty() ? "" : models_.route_mode(route_key);
+    if (!route_key.empty() && !route_mode.empty()) {
         try {
             {
                 HubUnlockGuard ug(mu_);
@@ -649,9 +650,15 @@ json PersonHub::chat_impl_locked(const ChatParams& p) {
                 double temp = p.temperature < 0 ? cfg_.upstream_temperature : p.temperature;
                 pres = rp->chat(messages, mt, temp);
             }
-            meta = {{"mode", "dsh_bridge"}, {"model", route_key}, {"fallback", false},
+            const bool via_bridge = (route_mode == "bridge");
+            meta = {{"mode", via_bridge ? "dsh_bridge" : "model_direct"}, {"model", route_key}, {"fallback", false},
                     {"fallback_from", nullptr}, {"latency_ms", pres.latency_ms},
                     {"prompt_tokens", pres.prompt_tokens}, {"completion_tokens", pres.completion_tokens}};
+            if (!via_bridge) {
+                size_t psep = route_key.find("::");
+                meta["provider"] = psep == std::string::npos ? std::string() : route_key.substr(0, psep);
+                meta["route_mode"] = route_mode;
+            }
             std::string eff_req = models_.main_effort();
             if (!eff_req.empty()) meta["reasoning_effort"] = eff_req;
             if (pres.raw.contains("galaxy_reasoning") && pres.raw["galaxy_reasoning"].is_object()) {
@@ -665,7 +672,7 @@ json PersonHub::chat_impl_locked(const ChatParams& p) {
             routed_done = true;
         } catch (const std::exception& e) {
             std::string why = e.what();
-            warnings.push_back("dsh_bridge_fallback:" + utf8_truncate(why, 120));
+            warnings.push_back(std::string(route_mode == "bridge" ? "dsh_bridge_fallback:" : "model_route_fallback:") + utf8_truncate(why, 120));
             meta["route_error"] = utf8_truncate(why, 200);
             meta["assigned_model"] = route_key;
         }
@@ -1674,7 +1681,11 @@ OpenAIResult PersonHub::v1_chat(const json& body) {
 // DSH bridge
 // ---------------------------------------------------------------------------
 
-json PersonHub::dsh_prepare_impl_locked(const json& body) {
+json PersonHub::prepare_impl_locked(const json& body, const std::string& platform) {
+    const bool standalone = (platform == "standalone");
+    const std::string producer = standalone ? "standalone" : "dsh";
+    const std::string default_title = standalone ? "Galaxy 对话" : "DSH 对话";
+    const std::string prepare_topic = standalone ? "turn_prepare" : "dsh_prepare";
     std::string thread_id = trim(bstr(body, "thread_id", ""));
     if (thread_id.empty()) throw ApiError(400, "bad_request", "thread_id is required");
     std::string text = require_text(body);
@@ -1709,14 +1720,14 @@ json PersonHub::dsh_prepare_impl_locked(const json& body) {
     auto existing = threads_.get(thread_id);
     if (!existing) {
         std::string title = bstr(body, "title", "");
-        if (title.empty()) title = "DSH 对话";
+        if (title.empty()) title = default_title;
         existing = ensure_thread_locked(thread_id, "conversation", title);
         EventInput te;
         te.topic = "thread_created";
         te.producer = "hub";
         te.thread_id = thread_id;
         te.payload = {{"thread_id", thread_id}, {"title", existing ? existing->value("title", title) : title},
-                      {"kind", "conversation"}, {"platform", "dsh"}};
+                      {"kind", "conversation"}, {"platform", platform}};
         json ev = events_.append(te);
         event_ids.push_back(ev["id"]);
     }
@@ -1757,7 +1768,7 @@ json PersonHub::dsh_prepare_impl_locked(const json& body) {
                         ? jbool(body, "roleplay", false)
                         : (looks_roleplay(text) || (role.is_object() && !jstr(role, "name", "").empty()));
     if (!reused && phone_held_locked()) {
-        json delivered = phone_deliver_pending_locked("dsh_prepare");
+        json delivered = phone_deliver_pending_locked(prepare_topic);
         for (const auto& e : delivered.value("event_ids", json::array())) {
             if (e.is_string()) event_ids.push_back(e.get<std::string>());
         }
@@ -1765,18 +1776,35 @@ json PersonHub::dsh_prepare_impl_locked(const json& body) {
     std::vector<std::string> cues = extract_cues(text, jstrs(body, "cues"));
     std::string exclude_id = reused ? jstr(user_ev, "id", "") : "";
     json history = history_from_thread(thread_id, roleplay || !cfg_.strict_roleplay_isolation, exclude_id);
+    // Standalone/OpenAI clients may supply conversation history explicitly.
+    // external_history_mode:"replace" replaces thread history (OpenAI-style full
+    // messages); default appends after thread history on the fresh thread.
+    if (body.contains("external_history") && body["external_history"].is_array()) {
+        json ext = json::array();
+        for (const auto& m : body["external_history"]) {
+            if (!m.is_object()) continue;
+            std::string r = jstr(m, "role", "");
+            std::string c = trim(jstr(m, "content", ""));
+            if ((r != "user" && r != "assistant") || c.empty()) continue;
+            ext.push_back({{"role", r}, {"content", utf8_truncate(c, 4000)}});
+            if (ext.size() >= 40) break;
+        }
+        std::string hm = to_lower_ascii(trim(bstr(body, "external_history_mode", "")));
+        if (hm == "replace") history = ext;
+        else for (const auto& m : ext) history.push_back(m);
+    }
 
     std::string user_event_id;
     if (!reused) {
         EventInput ue;
         ue.topic = "user_message";
-        ue.producer = "dsh";
+        ue.producer = producer;
         ue.thread_id = thread_id;
         ue.cues = cues;
         ue.roleplay = roleplay;
         ue.idempotency_key = idem;
-        ue.payload = {{"text", text}, {"platform", "dsh"}, {"session_id", session_id},
-                      {"role", role}, {"roleplay", roleplay}, {"source", "dsh"}, {"cues", cues}};
+        ue.payload = {{"text", text}, {"platform", platform}, {"session_id", session_id},
+                      {"role", role}, {"roleplay", roleplay}, {"source", platform}, {"cues", cues}};
         user_ev = events_.append(ue);
         event_ids.push_back(user_ev["id"]);
         user_event_id = user_ev["id"];
@@ -1828,11 +1856,12 @@ json PersonHub::dsh_prepare_impl_locked(const json& body) {
     if (jbool(l4, "fallback", false)) warnings.push_back("local_worker_fallback:l4");
     json l4_ev = emit_local_job_locked("l4", l4, thread_id, event_ids);
     json env = surroundings_locked();
-    const bool zero_tool = jbool(body, "zero_tool", false);
+    const bool zero_tool = standalone ? true : jbool(body, "zero_tool", false);
     bool layered = bhas(body, "layered") ? jbool(body, "layered", false) : cfg_.layered_mind;
-    // Zero-tool DSH main AI requests always get the layered contract sections
-    // (the plugin builds its own zero-tool contract; `layered` stays echo-safe).
-    if (zero_tool) layered = true;
+    // DSH zero-tool plugin requests keep the layered-contract sections (the
+    // plugin overlays its own zero-tool contract); standalone uses the native
+    // zero-tool output contract compiled by prompt.cpp (no plugin needed).
+    if (zero_tool || standalone) layered = true;
 
     // Same per-turn memory/persona projections as chat_impl_locked: L1/L2/L3
     // daily context, persistent L4 soul core, programmatic mind state and KB
@@ -1891,6 +1920,7 @@ json PersonHub::dsh_prepare_impl_locked(const json& body) {
     pi.world = world;
     pi.surroundings = env;
     pi.layered = layered;
+    pi.contract = standalone ? "zero_tool" : "";
     pi.phone = phone_prompt_locked(thread_id);
     pi.self_state = ss;
     pi.memory_search = search;
@@ -1906,16 +1936,16 @@ json PersonHub::dsh_prepare_impl_locked(const json& body) {
     pi.max_chars = cfg_.prompt_max_chars;
     pi.max_history_turns = cfg_.max_history_turns;
     pi.max_history_chars = cfg_.max_history_chars;
-    pi.provider = "dsh";
+    pi.provider = platform;
     CompiledPrompt cp = compile_prompt(pi);
     if (cp.truncated) warnings.push_back("prompt_truncated");
-    json prompt_info = store_prompt_locked(cp, "dsh", thread_id, event_ids);
+    json prompt_info = store_prompt_locked(cp, platform, thread_id, event_ids);
 
     EventInput pe;
-    pe.topic = "dsh_prepare";
-    pe.producer = "dsh";
+    pe.topic = prepare_topic;
+    pe.producer = producer;
     pe.thread_id = thread_id;
-    pe.payload = {{"thread_id", thread_id}, {"user_event_id", user_event_id},
+    pe.payload = {{"thread_id", thread_id}, {"platform", platform}, {"user_event_id", user_event_id},
                   {"prompt_event_id", prompt_info["event_id"]}, {"session_id", session_id},
                   {"reused", reused}, {"hash", cp.hash},
                   {"l4_gate", {{"openness", gate_state.value("openness", 0.0)},
@@ -1955,6 +1985,7 @@ json PersonHub::dsh_prepare_impl_locked(const json& body) {
         {"l4", l4},
         {"environment", env},
         {"layered", layered},
+        {"platform", platform},
         {"phone", phone_prompt_locked(thread_id)},
         {"memory_search", search},
         {"memory_writes", memory_writes},
@@ -1979,10 +2010,19 @@ json PersonHub::dsh_prepare_impl_locked(const json& body) {
 
 json PersonHub::dsh_prepare(const json& body) {
     std::lock_guard<std::recursive_mutex> lock(mu_);
-    return dsh_prepare_impl_locked(body);
+    return prepare_impl_locked(body, "dsh");
 }
 
-json PersonHub::dsh_observe_impl_locked(const json& body) {
+json PersonHub::turn_prepare(const json& body) {
+    std::lock_guard<std::recursive_mutex> lock(mu_);
+    return prepare_impl_locked(body, "standalone");
+}
+
+json PersonHub::observe_impl_locked(const json& body, const std::string& platform) {
+    const bool standalone = (platform == "standalone");
+    const std::string producer = standalone ? "standalone" : "dsh";
+    const std::string observe_topic = standalone ? "turn_observe" : "dsh_observe";
+    const std::string default_title = standalone ? "Galaxy 对话" : "DSH 对话";
     std::string thread_id = trim(bstr(body, "thread_id", ""));
     if (thread_id.empty()) throw ApiError(400, "bad_request", "thread_id is required");
     std::string text = require_text(body);
@@ -2018,37 +2058,41 @@ json PersonHub::dsh_observe_impl_locked(const json& body) {
     }
     auto existing = threads_.get(thread_id);
     if (!existing) {
-        existing = ensure_thread_locked(thread_id, "conversation", bstr(body, "title", "DSH 对话"));
+        std::string ttl = bstr(body, "title", default_title);
+        if (ttl.empty()) ttl = default_title;
+        existing = ensure_thread_locked(thread_id, "conversation", ttl);
         EventInput te;
         te.topic = "thread_created";
         te.producer = "hub";
         te.thread_id = thread_id;
-        te.payload = {{"thread_id", thread_id}, {"title", existing ? existing->value("title", "DSH 对话") : "DSH 对话"},
-                      {"kind", "conversation"}, {"platform", "dsh"}};
+        te.payload = {{"thread_id", thread_id}, {"title", existing ? existing->value("title", ttl) : ttl},
+                      {"kind", "conversation"}, {"platform", platform}};
         event_ids.push_back(events_.append(te)["id"]);
     }
     bool roleplay = jbool(body, "roleplay", false);
     json action = ledger_.record("speech", "reply", "", json::object(), "executed",
-                                 {{"text", text}, {"source", "dsh"}},
-                                 {{"chars", static_cast<int>(utf8_len(text))}}, thread_id, "DSH", roleplay);
+                                 {{"text", text}, {"source", platform}},
+                                 {{"chars", static_cast<int>(utf8_len(text))}}, thread_id,
+                                 standalone ? "Galaxy" : "DSH", roleplay);
     EventInput ae;
     ae.topic = "assistant_message";
-    ae.producer = "dsh";
+    ae.producer = producer;
     ae.thread_id = thread_id;
     ae.roleplay = roleplay;
     std::vector<std::string> observe_cues = extract_cues(text);
     ae.cues = observe_cues;
     ae.idempotency_key = idem;
     ae.payload = {{"text", text}, {"model", model}, {"provider", provider}, {"session_id", session_id},
-                  {"source", "dsh"}, {"roleplay", roleplay}, {"speech_action_id", action["id"]},
-                  {"fallback", false}};
+                  {"source", platform}, {"platform", platform}, {"roleplay", roleplay},
+                  {"speech_action_id", action["id"]}, {"fallback", false}};
     json aev = events_.append(ae);
     event_ids.push_back(aev["id"]);
     EventInput oe;
-    oe.topic = "dsh_observe";
-    oe.producer = "dsh";
+    oe.topic = observe_topic;
+    oe.producer = producer;
     oe.thread_id = thread_id;
-    oe.payload = {{"assistant_event_id", aev["id"]}, {"action_id", action["id"]}, {"session_id", session_id}};
+    oe.payload = {{"assistant_event_id", aev["id"]}, {"action_id", action["id"]},
+                  {"session_id", session_id}, {"source", platform}, {"platform", platform}};
     json oev = events_.append(oe);
     event_ids.push_back(oev["id"]);
     threads_.touch(thread_id, utf8_truncate(text, 300));
@@ -2128,7 +2172,17 @@ json PersonHub::dsh_observe_impl_locked(const json& body) {
 
 json PersonHub::dsh_observe(const json& body) {
     std::lock_guard<std::recursive_mutex> lock(mu_);
-    return dsh_observe_impl_locked(body);
+    return observe_impl_locked(body, "dsh");
+}
+
+json PersonHub::turn_observe(const json& body) {
+    std::lock_guard<std::recursive_mutex> lock(mu_);
+    return observe_impl_locked(body, "standalone");
+}
+
+json PersonHub::turn_execute(const json& body) {
+    std::lock_guard<std::recursive_mutex> lock(mu_);
+    return dsh_turn_impl_locked(body);
 }
 
 // ---------------------------------------------------------------------------

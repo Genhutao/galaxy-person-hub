@@ -44,6 +44,11 @@ struct PromptInput {
     // body state, phone screen, nearby props and recent changes (maintenance layer).
     json surroundings = json::object();
     bool layered = false;  // 意识层/维护层分层契约（想/做分开输出；意识层无工具）
+    // Output-contract selector: "legacy" | "layered" | "zero_tool".
+    // "zero_tool" is the standalone/native maintenance-layer contract (main AI
+    // has no tools at all; no DSH-specific wording); "layered" keeps the DSH
+    // plugin / legacy layered contract for compatibility.
+    std::string contract;
     json phone = json::object();  // phone inbox projection (gated by whether phone is held)
     json self_state = json::object();
     json memory_search = json::object();

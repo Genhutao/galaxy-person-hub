@@ -131,6 +131,11 @@ class QQApp:
 
     # ------------------------------------------------------------- ingress
     def _verify_signature(self, headers: Optional[Dict[str, Any]], raw_body: bytes) -> bool:
+        if getattr(self.neronet, "is_bridge_proxy", False):
+            # Delegated mode: the bridge already validated its optional post token and
+            # forwards the original raw event/headers on loopback. Embedded mode keeps
+            # the original onebot-post-token HMAC behavior below unchanged.
+            return True
         candidates = [
             Path(getattr(self.neronet, "config_dir", self.data_dir)) / "onebot-post-token",
             self.data_dir / "onebot-post-token",

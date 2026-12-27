@@ -38,6 +38,7 @@ from .compat import (
 )
 from .neronet import DEFAULT_NERONET_DIR, NeroNetManager
 from .qq_app import QQApp
+from .qq_bridge_client import QQBridgeClient
 
 VERSION = "1.0.0"
 SAFE_MEDIA_RE = re.compile(r"^[A-Za-z0-9_.-]+$")
@@ -60,6 +61,7 @@ class PhoneRuntime:
         start_workers: bool = True,
         webui_port: int = 15099,
         onebot_http_port: int = 13010,
+        qq_bridge_url: Optional[str] = None,
     ):
         self.version = VERSION
         self.hub_url = hub_url.rstrip("/")
@@ -75,13 +77,20 @@ class PhoneRuntime:
 
         self.bilibili = BilibiliApp(self.data_dir, ffmpeg=ffmpeg, whisper_model=whisper_model, clock=clock, tools_dir=tools_dir)
         self.browser = BrowserApp(allow_local=allow_local)
-        self.neronet = NeroNetManager(
-            install_dir=neronet_dir,
-            node_path=node_path,
-            webui_port=webui_port,
-            onebot_http_port=onebot_http_port,
-            self_port=self.port,
-        )
+        bridge_url = (qq_bridge_url if qq_bridge_url is not None else os.environ.get("GALAXY_QQ_BRIDGE_URL", "")).strip()
+        self.qq_bridge_url = bridge_url
+        if bridge_url:
+            # Delegated mode: QQ/NeroNet management + QR live in the isolated galaxy_qq_bridge.
+            self.neronet = QQBridgeClient(bridge_url)
+        else:
+            # Legacy embedded behavior when GALAXY_QQ_BRIDGE_URL is not configured.
+            self.neronet = NeroNetManager(
+                install_dir=neronet_dir,
+                node_path=node_path,
+                webui_port=webui_port,
+                onebot_http_port=onebot_http_port,
+                self_port=self.port,
+            )
         self.qq = QQApp(self.data_dir, self.hub, self.neronet, popups=self.popups, badges=self.badges)
 
         self.manifests: Dict[str, AppManifest] = {
@@ -630,6 +639,10 @@ def make_handler(runtime: PhoneRuntime):
                         "admin_pid_suggestion": admin_sug,
                         "qr_native_note": "Windows 官方 QQ 图形窗口扫码；原生 login-qr 仅 Linux X11",
                     }
+                    if getattr(runtime.neronet, "is_bridge_proxy", False):
+                        payload["qq_bridge"] = {"enabled": True, "url": getattr(runtime.neronet, "url", ""), "mode": "delegated"}
+                        if isinstance(nst.get("bridge"), dict):
+                            payload["bridge"] = nst["bridge"]
                     self._send_json(payload)
                 elif path == "/qq/qr":
                     hwnd_s = (qs.get("hwnd") or [""])[0]
@@ -637,7 +650,10 @@ def make_handler(runtime: PhoneRuntime):
                         hwnd = int(hwnd_s) if hwnd_s else None
                     except ValueError:
                         hwnd = None
-                    self._send_json(win_qr.get_qq_qr(hwnd=hwnd))
+                    if getattr(runtime.neronet, "is_bridge_proxy", False):
+                        self._send_json(runtime.neronet.get_qr(hwnd=hwnd))
+                    else:
+                        self._send_json(win_qr.get_qq_qr(hwnd=hwnd))
                 elif path == "/bili/status":
                     st = runtime.bilibili.status()
                     st["qr"] = runtime.bilibili.auth_status()
@@ -724,7 +740,10 @@ def make_handler(runtime: PhoneRuntime):
                 elif path == "/apps/register":
                     self._send_json(runtime.register_app(body))
                 elif path == "/qq/open-qq":
-                    res = win_qr.open_official_qq()
+                    if getattr(runtime.neronet, "is_bridge_proxy", False):
+                        res = runtime.neronet.open_qq()
+                    else:
+                        res = win_qr.open_official_qq()
                     runtime.audit.record("human", "qq", "open-qq", {}, bool(res.get("ok")), 0, "human endpoint")
                     self._send_json(res)
                 elif path in ("/qq/neronet/install", "/qq/neronet/update"):

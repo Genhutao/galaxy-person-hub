@@ -3,6 +3,8 @@
 DeepSeek Harness (DSH) bundle for the local **Galaxy Person Hub** C++ service.
 The contract lives in [`../galaxy_plugin/API.md`](../galaxy_plugin/API.md).
 
+> **2026-12-28 独立后端已作为首选主程序**：`galaxy_standalone/`（Python 编排+OpenAI 兼容网关+原生零工具循环，默认 18096）+ 独立 `galaxy_qq_bridge/`（默认 18095）+ C++ Hub/Phone Runtime；**无需 DSH**。本 DSH 插件保留为可选适配器（`/api/dsh/*` 兼容），不再作为主运行路径；新部署请优先用 `dist/galaxy-standalone-1.0.0.zip` / `galaxy_standalone/README.md`。详见根 `STANDALONE_ACCEPTANCE.md`。
+
 ## 2026-12-27 架构更新：零工具主 AI + 维护层 AI 行动翻译（当前默认）
 
 > 用户硬性要求：**不给主 AI 任何工具能力；所有工具调用全部由维护层 AI 根据主 AI 的动作意图翻译执行。**

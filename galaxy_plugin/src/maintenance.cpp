@@ -2556,7 +2556,7 @@ json PersonHub::maintenance_act(const json& body) {
         // Keep user model/agent assignments (planner + per-agent models) across an
         // environment reset; everything else in env_kv (clock/weather/sleep/daylog/rng)
         // is re-seeded below.
-        db_.exec("DELETE FROM env_kv WHERE key NOT IN ('model_assignments')");
+        db_.exec("DELETE FROM env_kv WHERE key NOT IN ('model_assignments','model_assignments_explicit','model_providers')");
         ensure_agent(db_);
         // Reset clears layered env state only (legacy world/phone tables are not
         // reset). Keep the re-seeded agent coherent with the phone's real

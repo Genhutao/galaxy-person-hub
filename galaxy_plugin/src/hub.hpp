@@ -214,6 +214,10 @@ public:
     json model_assignments();
     json set_model_assignments(const json& body);
     json set_model_bridge_config(const json& body);
+    // Standalone/direct provider catalog (base_url + api_key_env; no literal keys).
+    json model_providers();
+    json set_model_providers(const json& body);
+    json models_catalog();
     json reset_runtime_data(const json& body);
 
     // context / prompts
@@ -227,13 +231,18 @@ public:
     json channels();
     OpenAIResult v1_chat(const json& body);
 
-    // dsh bridge
+    // DSH adapter (legacy compatibility)
     json dsh_prepare(const json& body);
     // Zero-tool main AI turn: translate the main AI's `doing` intent through the
     // maintenance layer (LLM planner when assigned, rule planner fallback) and
     // execute it; store optional `memory_writes`; never writes assistant_message.
     json dsh_turn(const json& body);
     json dsh_observe(const json& body);
+
+    // Standalone/native turn endpoints (generic; no DSH naming/contracts).
+    json turn_prepare(const json& body);
+    json turn_execute(const json& body);
+    json turn_observe(const json& body);
 
     // local worker
     json local_worker_status();
@@ -333,9 +342,9 @@ private:
     json consolidate_impl_locked(const json& body);
     json chat_impl_locked(const ChatParams& p);
     json context_impl_locked(const json& body, bool ensure_thread);
-    json dsh_prepare_impl_locked(const json& body);
+    json prepare_impl_locked(const json& body, const std::string& platform);
     json dsh_turn_impl_locked(const json& body);
-    json dsh_observe_impl_locked(const json& body);
+    json observe_impl_locked(const json& body, const std::string& platform);
     json local_worker_run_locked(const json& body);
     json self_core_locked();
     json pulse_locked();

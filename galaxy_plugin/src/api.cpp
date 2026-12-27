@@ -786,6 +786,18 @@ int run_server(Config cfg) {
         }
         send_json(res, 200, hub.set_model_bridge_config(parse_body(req)));
     });
+    // Standalone/direct provider catalog: base_url + api_key_env only; literal
+    // API keys are never stored in the Hub DB or returned by these endpoints.
+    GET("/api/model-providers", [&hub](const httplib::Request&, httplib::Response& res) {
+        send_json(res, 200, hub.model_providers());
+    });
+    POST("/api/model-providers", [&hub, &require_admin](const httplib::Request& req, httplib::Response& res) {
+        require_admin(req, "model provider catalog update");
+        send_json(res, 200, hub.set_model_providers(parse_body(req)));
+    });
+    GET("/api/models", [&hub](const httplib::Request&, httplib::Response& res) {
+        send_json(res, 200, hub.models_catalog());
+    });
     POST("/api/maintenance/reset-runtime", [&hub, &require_admin](const httplib::Request& req, httplib::Response& res) {
         require_admin(req, "runtime data reset");
         send_json(res, 200, hub.reset_runtime_data(parse_body(req)));
@@ -846,6 +858,17 @@ int run_server(Config cfg) {
     });
     POST("/api/dsh/observe", [&hub](const httplib::Request& req, httplib::Response& res) {
         send_json(res, 200, hub.dsh_observe(parse_body(req)));
+    });
+    // Standalone/native generic turn endpoints (no DSH naming/contracts):
+    // prepare -> main AI (direct zero-tool) -> /api/turn -> observation loop -> observe.
+    POST("/api/turn/prepare", [&hub](const httplib::Request& req, httplib::Response& res) {
+        send_json(res, 200, hub.turn_prepare(parse_body(req)));
+    });
+    POST("/api/turn/observe", [&hub](const httplib::Request& req, httplib::Response& res) {
+        send_json(res, 200, hub.turn_observe(parse_body(req)));
+    });
+    POST("/api/turn", [&hub](const httplib::Request& req, httplib::Response& res) {
+        send_json(res, 200, hub.turn_execute(parse_body(req)));
     });
     GET("/api/local/worker", [&hub](const httplib::Request&, httplib::Response& res) {
         send_json(res, 200, hub.local_worker_status());

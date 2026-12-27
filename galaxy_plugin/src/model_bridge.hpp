@@ -42,6 +42,15 @@ public:
 
     bool bridge_enabled() const;
     std::string bridge_base_url() const;
+    // Standalone/direct provider catalog (`env_kv model_providers`). Providers
+    // are configured with `base_url` + `api_key_env` (an environment variable
+    // name); literal keys are never stored in the DB or returned by the API.
+    json model_providers_public() const;
+    json set_model_providers(const json& body);
+    // Route availability / mode for a "<provider>::<model>" route key:
+    //   direct provider catalog -> upstream -> legacy DSH bridge.
+    bool route_available(const std::string& route_key) const;
+    std::string route_mode(const std::string& route_key) const;
 
     // Main AI model override: returns route key ("provider::model") when main
     // assignment mode == "model" and model non-empty; empty string otherwise.
@@ -69,6 +78,17 @@ public:
 
 private:
     Database& db_;
+    struct ResolvedRoute {
+        bool ok = false;
+        std::string mode;  // direct | upstream | bridge | ""
+        std::string provider;
+        std::string model;
+        std::string base_url;
+        std::string api_key;
+        std::string route_key;
+        std::string error;
+    };
+    ResolvedRoute resolve_route(const std::string& route_key) const;
     std::unique_ptr<OpenAICompatProvider> make_provider(const std::string& route_key, double timeout_sec,
                                                         int max_tokens, bool json_mode) const;
 };

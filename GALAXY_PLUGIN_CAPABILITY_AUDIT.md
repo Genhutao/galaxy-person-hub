@@ -1,5 +1,7 @@
 # Galaxy Person Hub · 能力逐项审计（"是否每一项都用心完成且具备充分细节？"）
 
+> **更新（2026-12-28 独立后端）**：主运行路径已改为**独立程序**（`galaxy_standalone` + 独立 `galaxy_qq_bridge` 隔离包 + C++ Hub + Phone Runtime），不依赖 DSH；Provider 直连、原生零工具主循环、QQ 自动下载/NeroNet 自动更新/安全注入门控等已交付（详见 `STANDALONE_ACCEPTANCE.md`）。DSH 插件仅保留为可选适配器；本审计中关于“DSH 工具面/默认 bridge”的旧描述以新文档为准。
+>
 > **更新（2026-12-27）**：用户硬性要求“主 AI 零工具，所有工具调用全部由维护层 AI 根据主 AI 动作意图翻译”已落地，本审计中 #12/#18/§4 关于“默认 21 工具 / layered 默认关闭 / 维护层是关键词规则 planner / 真实 DSH 宿主未实跑 / 分层/时间天气待机未在真实 DSH 跑”等历史描述**已过时**，以 [`PROJECT_MASTER_AUDIT.md`](PROJECT_MASTER_AUDIT.md) §0.1、[`GALAXY_PLUGIN_ACCEPTANCE.md`](GALAXY_PLUGIN_ACCEPTANCE.md) §4.13、[`galaxy_plugin/docs/LAYERED_MIND.md`](galaxy_plugin/docs/LAYERED_MIND.md) §0 为准：
 > - 主 AI 零工具（DSH 零工具 preset + 插件 0 `galaxy_*` 工具 + `llm/stream` 空 tools 兜底；旧 24/12 工具仅显式 `zeroToolMainAI:false` 兼容）；
 > - 维护层 LLM `planner` 把 doing 翻译为维护工具(28)+Phone Runtime 动作(22)，失败回退规则 planner；手机/浏览器/B站/QQ 重工具由维护层执行；

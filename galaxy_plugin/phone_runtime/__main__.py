@@ -31,6 +31,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--node-path", default=None, help="Node 24 可执行文件路径（默认优先 I:/AI-myfish-2/runtime/node/node.exe）")
     p.add_argument("--webui-port", type=int, default=15099, help="NeroNet WebUI 端口（避免默认 5099 冲突）")
     p.add_argument("--onebot-http-port", type=int, default=13010, help="OneBot HTTP 服务端口（避免默认 3000 冲突）")
+    p.add_argument("--qq-bridge-url", default=os.environ.get("GALAXY_QQ_BRIDGE_URL", ""), help="委托 QQ/NeroNet 管理的独立 galaxy_qq_bridge 地址（默认读取 GALAXY_QQ_BRIDGE_URL；未设置时保持旧内嵌行为）")
     p.add_argument("--allow-local", action="store_true", help="默认不开放内网 URL；即使开启也仅 human actor 显式 allow_local 可访问")
     p.add_argument("--no-workers", action="store_true", help="不启动后台 Outbox/Hub 同步线程（单测用）")
     return p
@@ -54,6 +55,7 @@ def main(argv=None) -> int:
         start_workers=not args.no_workers,
         webui_port=args.webui_port,
         onebot_http_port=args.onebot_http_port,
+        qq_bridge_url=(args.qq_bridge_url or "").strip() or None,
     )
     httpd = create_server(host=args.host, port=args.port, runtime=rt)
     actual_port = httpd.server_address[1]

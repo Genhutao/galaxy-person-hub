@@ -1497,14 +1497,25 @@ json L4Core::submit_request(const json& body) {
                     "写 applied/observing 审计与 l4_core_changed 事件；观察期/手动回滚使用 before_json 快照恢复；不向用户确认。",
                     {"执行", "落库", "回滚"}, "core_apply:" + rid, true);
 
+    json mgr_out = {{"decision", "approve"}, {"votes", {{"approve", 3}, {"reject", 0}, {"abstain", 0}}},
+                    {"cannot_overturn_reject", true}};
+    if (manager_llm_used) {
+        mgr_out["source"] = "llm";
+        mgr_out["model"] = manager_llm_model;
+        mgr_out["reason"] = manager_llm_reason;
+    } else {
+        mgr_out["source"] = "rule";
+    }
+    if (manager_llm_fallback) {
+        mgr_out["llm_fallback"] = true;
+        mgr_out["llm_error"] = manager_llm_error;
+    }
     json result_req = {{"id", rid}, {"target_section", section}, {"target_key", key}, {"change_kind", kind},
                        {"status", st}, {"final_result", final_result}, {"before", before_full},
                        {"after", after_full}, {"evidence", ev_json}, {"proposer_agent", proposer},
                        {"observation_until", provisional ? json(obs_until) : json(nullptr)}};
     return json{{"ok", true}, {"applied", true}, {"status", st}, {"request_id", rid}, {"request", result_req},
-                {"reviews", reviews},
-                {"manager", {{"decision", "approve"}, {"votes", {{"approve", 3}, {"reject", 0}, {"abstain", 0}}},
-                             {"cannot_overturn_reject", true}}},
+                {"reviews", reviews}, {"manager", mgr_out},
                 {"version", cur_ver + 1}, {"provisional", provisional},
                 {"observation_until", provisional ? json(obs_until) : json(nullptr)},
                 {"needs_confirmation", false}, {"user_prompted", false}, {"core", core_view()}};

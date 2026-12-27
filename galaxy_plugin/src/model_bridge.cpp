@@ -4,7 +4,9 @@
 #include "providers.hpp"
 
 #include <algorithm>
+#include <cctype>
 #include <cstdlib>
+#include <set>
 
 namespace galaxy {
 
@@ -25,7 +27,66 @@ std::string normalize_effort(const std::string& raw) {
 std::string cfg_bridge_default() {
     const char* e = std::getenv("GALAXY_DSH_BRIDGE_URL");
     if (e && *e) return trim(std::string(e));
-    return "http://127.0.0.1:18765/api/galaxy/_dsh/v1";
+    // Standalone default: no DSH bridge. DSH deployments explicitly register the
+    // bridge via POST /api/model-assignments/bridge (or GALAXY_DSH_BRIDGE_URL).
+    return "";
+}
+
+bool is_loopback_base(const std::string& base_url) {
+    std::string b = to_lower_ascii(trim(base_url));
+    return b.rfind("http://127.0.0.1", 0) == 0 || b.rfind("http://localhost", 0) == 0 ||
+           b.rfind("http://[::1]", 0) == 0 || b.rfind("https://127.0.0.1", 0) == 0;
+}
+
+bool valid_env_name(const std::string& name) {
+    if (name.empty() || name.size() > 80) return false;
+    if (!(std::isalpha(static_cast<unsigned char>(name[0])) || name[0] == '_')) return false;
+    for (char c : name) {
+        if (!(std::isalnum(static_cast<unsigned char>(c)) || c == '_')) return false;
+    }
+    return true;
+}
+
+bool valid_provider_id(const std::string& id) {
+    if (id.empty() || id.size() > 40) return false;
+    for (char c : id) {
+        if (!(std::isalnum(static_cast<unsigned char>(c)) || c == '_' || c == '-' || c == '.')) return false;
+    }
+    return true;
+}
+
+std::string trim_slashes(std::string u) {
+    while (!u.empty() && u.back() == '/') u.pop_back();
+    return u;
+}
+
+std::string env_str(const char* name) {
+    const char* v = std::getenv(name);
+    return v && *v ? trim(std::string(v)) : "";
+}
+
+json stored_providers_map(const json& stored) {
+    if (stored.is_object()) {
+        if (stored.contains("providers") && stored["providers"].is_object()) return stored["providers"];
+        // Tolerate a bare {provider_id: {...}} map.
+        bool looks_map = true;
+        for (auto it = stored.begin(); it != stored.end(); ++it) {
+            if (it.key() == "replace" || it.key() == "ok") { looks_map = false; break; }
+            if (!it.value().is_object()) { looks_map = false; break; }
+        }
+        if (looks_map) return stored;
+    }
+    return json::object();
+}
+
+std::string route_provider_of(const std::string& route_key) {
+    size_t p = route_key.find("::");
+    return p == std::string::npos ? std::string() : trim(route_key.substr(0, p));
+}
+
+std::string route_model_of(const std::string& route_key) {
+    size_t p = route_key.find("::");
+    return trim(p == std::string::npos ? route_key : route_key.substr(p + 2));
 }
 
 }  // namespace
@@ -71,14 +132,14 @@ json ModelBridge::get() const {
     std::string default_base = cfg_bridge_default();
     json stored = envtime::kv_get(db_, "model_assignments").value_or(json::object());
     json out = {
-        {"bridge", {{"base_url", default_base}, {"enabled", true}}},
+        {"bridge", {{"base_url", default_base}, {"enabled", false}}},
         {"main", {{"mode", "auto"}, {"provider", ""}, {"model", ""}, {"key", ""}}},
         {"agents", json::object()},
     };
     if (stored.is_object()) {
         if (stored.contains("bridge") && stored["bridge"].is_object()) {
             out["bridge"]["base_url"] = trim_str(jstr(stored["bridge"], "base_url", default_base));
-            out["bridge"]["enabled"] = jbool(stored["bridge"], "enabled", true);
+            out["bridge"]["enabled"] = jbool(stored["bridge"], "enabled", false);
         }
         if (stored.contains("main") && stored["main"].is_object()) {
             out["main"] = stored["main"];
@@ -168,11 +229,166 @@ json ModelBridge::set_bridge(const json& body) {
     return set(json{{"bridge", body}});
 }
 
-bool ModelBridge::bridge_enabled() const { return jbool(get()["bridge"], "enabled", true); }
+bool ModelBridge::bridge_enabled() const { return jbool(get()["bridge"], "enabled", false); }
 
 std::string ModelBridge::bridge_base_url() const {
     std::string b = jstr(get()["bridge"], "base_url", "");
-    return b.empty() ? cfg_bridge_default() : b;
+    if (b.empty()) b = cfg_bridge_default();
+    return b;
+}
+
+json ModelBridge::model_providers_public() const {
+    json stored = envtime::kv_get(db_, "model_providers").value_or(json::object());
+    json map = stored_providers_map(stored);
+    json arr = json::array();
+    std::vector<std::string> ids;
+    for (auto it = map.begin(); it != map.end(); ++it) ids.push_back(it.key());
+    std::sort(ids.begin(), ids.end());
+    for (const auto& id : ids) {
+        const json& e = map[id];
+        if (!e.is_object()) continue;
+        std::string base = trim_slashes(trim_str(jstr(e, "base_url", "")));
+        std::string envn = trim_str(jstr(e, "api_key_env", ""));
+        bool configured = envn.empty() ? true : !env_str(envn.c_str()).empty();
+        if (is_loopback_base(base)) configured = true;
+        json models = e.value("models", json::array());
+        if (!models.is_array()) models = json::array();
+        arr.push_back({{"id", id}, {"display_name", jstr(e, "display_name", id)},
+                       {"base_url", base}, {"api_key_env", envn},
+                       {"api_key_configured", configured}, {"local_no_key", is_loopback_base(base)},
+                       {"models", models}});
+    }
+    return json{{"ok", true}, {"providers", arr}};
+}
+
+json ModelBridge::set_model_providers(const json& body) {
+    json cur = envtime::kv_get(db_, "model_providers").value_or(json::object());
+    json map = stored_providers_map(cur);
+    json in = json::object();
+    bool replace = false;
+    if (body.is_object()) {
+        if (body.contains("replace")) replace = jbool(body, "replace", false);
+        if (body.contains("providers") && body["providers"].is_object()) in = body["providers"];
+        else {
+            // Single-provider shorthand: {id, base_url, api_key_env, models}
+            if (body.contains("id") && body.contains("base_url")) {
+                std::string id = trim_str(jstr(body, "id", ""));
+                in[id] = body;
+            } else {
+                // Treat object keys other than control fields as provider map.
+                json tmp = json::object();
+                for (auto it = body.begin(); it != body.end(); ++it) {
+                    if (it.key() == "replace" || it.key() == "ok") continue;
+                    if (!it.value().is_object()) continue;
+                    tmp[it.key()] = it.value();
+                }
+                in = tmp;
+            }
+        }
+    }
+    if (replace) map = json::object();
+    int added = 0;
+    for (auto it = in.begin(); it != in.end(); ++it) {
+        std::string id = trim_str(it.key());
+        if (!valid_provider_id(id)) return json{{"ok", false}, {"code", "invalid_provider_id"}, {"error", "invalid provider id: " + id}};
+        const json& p = it.value();
+        if (!p.is_object()) return json{{"ok", false}, {"code", "bad_request"}, {"error", "provider " + id + " must be an object"}};
+        if ((p.contains("api_key") && p["api_key"].is_string() && !trim_str(p["api_key"].get<std::string>()).empty()) ||
+            (p.contains("api_key_value") && p["api_key_value"].is_string() && !trim_str(p["api_key_value"].get<std::string>()).empty())) {
+            return json{{"ok", false}, {"code", "api_key_not_stored"},
+                        {"error", "literal API keys are not stored in the Hub; pass api_key_env (environment variable name) and put the key in the Hub process env"}};
+        }
+        std::string base = trim_slashes(trim_str(jstr(p, "base_url", "")));
+        if (base.rfind("http://", 0) != 0 && base.rfind("https://", 0) != 0) {
+            return json{{"ok", false}, {"code", "invalid_base_url"}, {"error", "provider " + id + " base_url must start with http:// or https://"}};
+        }
+        std::string envn = trim_str(jstr(p, "api_key_env", ""));
+        if (!envn.empty() && !valid_env_name(envn)) {
+            return json{{"ok", false}, {"code", "invalid_api_key_env"}, {"error", "provider " + id + " api_key_env must be an env var name"}};
+        }
+        json models = json::array();
+        json src_models = p.value("models", json::array());
+        if (src_models.is_array()) {
+            for (const auto& m : src_models) {
+                if (m.is_string()) {
+                    std::string mid = trim_str(m.get<std::string>());
+                    if (!mid.empty()) models.push_back({{"id", mid}});
+                } else if (m.is_object()) {
+                    std::string mid = trim_str(jstr(m, "id", ""));
+                    if (mid.empty()) mid = trim_str(jstr(m, "model", ""));
+                    if (mid.empty()) continue;
+                    json mo = {{"id", mid}};
+                    if (m.contains("reasoning_efforts") && m["reasoning_efforts"].is_array()) mo["reasoning_efforts"] = m["reasoning_efforts"];
+                    if (m.contains("default_effort")) mo["default_effort"] = jstr(m, "default_effort", "");
+                    models.push_back(mo);
+                }
+            }
+        }
+        json entry = {{"base_url", base}, {"api_key_env", envn},
+                      {"display_name", trim_str(jstr(p, "display_name", id))}, {"models", models}};
+        map[id] = entry;
+        ++added;
+    }
+    envtime::kv_set(db_, "model_providers", json{{"providers", map}});
+    json out = model_providers_public();
+    out["updated"] = added;
+    return out;
+}
+
+ModelBridge::ResolvedRoute ModelBridge::resolve_route(const std::string& route_key) const {
+    ResolvedRoute r;
+    std::string key = trim_str(route_key);
+    if (key.empty()) { r.error = "empty route"; return r; }
+    r.provider = route_provider_of(key);
+    r.model = route_model_of(key);
+    r.route_key = key;
+    if (!r.provider.empty()) {
+        json stored = envtime::kv_get(db_, "model_providers").value_or(json::object());
+        json map = stored_providers_map(stored);
+        if (map.contains(r.provider) && map[r.provider].is_object()) {
+            const json& p = map[r.provider];
+            std::string base = trim_slashes(trim_str(jstr(p, "base_url", "")));
+            std::string envn = trim_str(jstr(p, "api_key_env", ""));
+            std::string keyv = envn.empty() ? "" : env_str(envn.c_str());
+            if (base.empty()) { r.error = "provider base_url missing"; return r; }
+            if (!envn.empty() && keyv.empty() && !is_loopback_base(base)) {
+                r.error = "api_key_env_missing:" + envn;
+                return r;
+            }
+            r.ok = true; r.mode = "direct"; r.base_url = base; r.api_key = keyv;
+            if (r.model.empty()) r.error = "model missing";
+            if (r.model.empty()) { r.ok = false; return r; }
+            return r;
+        }
+        if (r.provider == "upstream") {
+            std::string base = env_str("GALAXY_UPSTREAM_BASE_URL");
+            std::string keyv = env_str("GALAXY_UPSTREAM_API_KEY");
+            std::string um = env_str("GALAXY_UPSTREAM_MODEL");
+            if (base.empty() || (keyv.empty() && !is_loopback_base(base))) {
+                r.error = "upstream_not_configured";
+                return r;
+            }
+            r.ok = true; r.mode = "upstream"; r.base_url = base; r.api_key = keyv;
+            if (r.model.empty()) r.model = um;
+            return r;
+        }
+    }
+    if (bridge_enabled()) {
+        std::string b = bridge_base_url();
+        if (b.empty()) { r.error = "bridge_base_url_empty"; return r; }
+        r.ok = true; r.mode = "bridge"; r.base_url = b; r.api_key = ""; r.model = key;
+        return r;
+    }
+    r.error = "provider_not_configured:" + (r.provider.empty() ? r.model : r.provider);
+    return r;
+}
+
+bool ModelBridge::route_available(const std::string& route_key) const {
+    return resolve_route(route_key).ok;
+}
+
+std::string ModelBridge::route_mode(const std::string& route_key) const {
+    return resolve_route(route_key).mode;
 }
 
 std::string ModelBridge::main_effort() const {
@@ -197,10 +413,13 @@ std::string ModelBridge::main_route_key() const {
 
 bool ModelBridge::agent_llm_enabled(const std::string& agent) const {
     json g = get();
-    if (!jbool(g["bridge"], "enabled", true)) return false;
     auto it = g["agents"].find(agent);
     if (it == g["agents"].end()) return false;
-    return !trim_str(jstr(*it, "model", "")).empty();
+    std::string model = trim_str(jstr(*it, "model", ""));
+    if (model.empty()) return false;
+    std::string prov = trim_str(jstr(*it, "provider", ""));
+    std::string route = prov.empty() ? model : prov + "::" + model;
+    return route_available(route);
 }
 
 bool ModelBridge::agent_explicitly_assigned(const std::string& agent) const {
@@ -243,7 +462,12 @@ std::string ModelBridge::agent_model_label(const std::string& agent) const {
 std::unique_ptr<OpenAICompatProvider> ModelBridge::make_provider(const std::string& route_key,
                                                                  double timeout_sec, int max_tokens,
                                                                  bool json_mode) const {
-    return std::make_unique<OpenAICompatProvider>(bridge_base_url(), "", route_key, timeout_sec, 0.2,
+    ResolvedRoute r = resolve_route(route_key);
+    if (!r.ok) throw ProviderError("model route unavailable: " + (r.error.empty() ? route_key : r.error));
+    // DSH bridge expects the full "<provider>::<model>" route key as its model id;
+    // direct/upstream providers expect the bare model id.
+    std::string model_id = (r.mode == "bridge") ? route_key : r.model;
+    return std::make_unique<OpenAICompatProvider>(r.base_url, r.api_key, model_id, timeout_sec, 0.2,
                                                   max_tokens, json_mode);
 }
 

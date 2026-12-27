@@ -814,7 +814,10 @@ def test_planner_config_defaults_clamps_env_and_model_assignment(factory, mocks)
     assert cfg["phone_runtime"] == {"url": "http://127.0.0.1:18094", "action_timeout_sec": 120.0}
     ma = c.get("/api/model-assignments")["assignments"]
     assert ma["agents"]["planner"] == {"provider": "", "model": "", "key": "", "reasoning_effort": ""}
-    assert ma["bridge"]["enabled"] is True
+    # Standalone/direct-provider default: the legacy DSH Host bridge is disabled
+    # unless explicitly enabled via /api/model-assignments/bridge (DSH deployments
+    # auto-register it). Direct provider catalogs are configured via /api/model-providers.
+    assert ma["bridge"]["enabled"] is False
 
     # Wildcard "*" reaches the new planner role; per-agent assignment overrides it.
     saved = c.admin_post("/api/model-assignments", {

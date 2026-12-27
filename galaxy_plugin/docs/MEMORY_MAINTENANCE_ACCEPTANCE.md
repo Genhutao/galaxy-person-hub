@@ -137,11 +137,11 @@ python galaxy_plugin\scripts\package_zip.py
 - **经验与 LLM 注入（P1，见下）**、`key_memory_ids`、Context L3 LLM 结果见后续小节（若尚未完成会在此如实标注）。
 - **真实 DSH 面板/宿主**：本机隔离部署（`I:\AI-myfish-2`，独立 profile + 真实 Edge/Playwright）已实测 DSH 主对话零工具闭环、面板「模型与 Agent」Planner 行、手机 App/模拟手机；此前“401 未重测”限制在隔离部署已绕过并验证。
 
-### P1（已实现，2026-12-27；`tests/test_p1_plan_gaps.py` 5 项 + 全量 216 passed）
+### P1（已实现，2026-12-27；`tests/test_p1_plan_gaps.py` 5 项 + 全量 306 passed (1 skipped)）
 
 - **经验注入 LLM prompt**：`agent_experience_prompt`（`agent_runtime.cpp/.hpp`）注入 L4 三 reviewer、Manager 终审、`l4_curator`、`mind_curator`、`context_curator`（L2 LLM）与 `kb_ingestion`；`executor_archivist` 无 LLM 调用（仅落库/归档+写经验），无需 prompt。测试断言各 prompt 含对应种子经验。
 - **Manager LLM 终审**：显式分配 `manager` 时启用（通配 `*` 不改变旧规则流程）；3/3 后调用，输出 `approve`/`reject`；reject 写 `manager` 审计（`source:"llm"`/model）、`core_change_rejected`、manager 经验，不应用 core；approve 继续原子落库/观察期；失败/坏 JSON/无效 decision 回退规则（`manager_llm_fallback:true`），不卡审批链；评审者仍 fail-closed。Board Manager（AgentRuntime）也接 LLM（显式分配时）。
 - **L4 ↔ KB/memory `key_memory_ids` 双向链接（最小可靠实现）**：`mm_knowledge_cards.key_memory_ids_json`（旧库迁移）；`link_core_kb_locked()` 在 L4 apply 事务内运行：L4 行 `key_memory_ids` = 匹配 cues/title/key/person_ref 的 active memory ids（≤8）+ 匹配 KB 卡 ids（≤8）；KB 卡 `key_memory_ids` = 反向链接的 L4 行 ids（≤16）。边界：apply 时刷新（非实时触发）；子串 compact 匹配非语义；初始 core_self 无 cues 跳过。
 - **Context L3 LLM**：未加（仍规则聚合；计划允许规则/可选 LLM）；L2 LLM 已带 experience。
-- **测试**：`tests/test_p1_plan_gaps.py` **5 passed**（reviewer/manager 经验 + Manager LLM approve；Manager reject + bad-JSON fallback；L4 Curator LLM 经验/提案；Mind/Context L2 经验；L4↔KB/memory 双向链接）。全量 Python **216 passed**，selftest 14 组 ALL PASSED，DSH mock **51 passed**。
+- **测试**：`tests/test_p1_plan_gaps.py` **5 passed**（reviewer/manager 经验 + Manager LLM approve；Manager reject + bad-JSON fallback；L4 Curator LLM 经验/提案；Mind/Context L2 经验；L4↔KB/memory 双向链接）。全量 Python **306 passed (1 skipped)**，selftest 14 组 ALL PASSED，DSH mock **51 passed**。
 - **已知**：Manager LLM 仅在显式分配 manager 模型时启用（避免旧规则测试/通配批次改变行为；面板可为 manager 单独选模型）；L4-KB 链接在 apply 时重算；如后续新增 memory/KB 卡需重链可触发一次 rollback/manual/apply 或后续加钩子。
