@@ -7,9 +7,20 @@
       name: 'dsh-galaxy-person'
       config:
         backendUrl: 'http://127.0.0.1:18083'
-        # true = 意识层/维护层分层模式：agent 只拿 galaxy_mind_turn + 只读投影；
-        # 动作/手机/世界工具由 Hub 维护层执行（默认 false 保持旧 20 工具面 + galaxy_environment）
-        layered: false
+        # Zero-tool main AI (default): no galaxy_* tools are registered; the main AI
+        # only emits {thought,doing,speech,...} and the maintenance-layer AI (Hub
+        # planner + Phone Runtime) translates/executes every tool call. The legacy
+        # 24/12-tool surface is restored only by explicitly setting
+        # zeroToolMainAI: false (compatibility tests/old deployments).
+        zeroToolMainAI: true
+        # Layered consciousness/maintenance contract & surroundings prompt section;
+        # with zeroToolMainAI:true the agent has zero tools regardless.
+        layered: true
+        # Prompt section budget (the zero-tool contract is never trimmed).
+        promptMaxChars: 6000
+        # Max maintenance turns in one reply loop (main AI -> /api/dsh/turn -> observation).
+        maxMaintenanceRounds: 4
+        maintenanceTurnTimeoutMs: 120000
         autoStart: true
         binaryPath: ''
         home: ''
