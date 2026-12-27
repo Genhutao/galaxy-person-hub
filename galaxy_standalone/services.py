@@ -1776,6 +1776,12 @@ def status_home(
     from .server import GatewayApp
 
     app = GatewayApp(store, quiet=True)
+    # CLI/status_home is a one-shot process: do not report a cold-cache "down"
+    # while the gateway's background health probe is still starting.
+    try:
+        app.refresh_hub_health(timeout=1.5)
+    except Exception:
+        pass
     payload = app.status_payload()
     st = read_state(home)
     running: list = []
