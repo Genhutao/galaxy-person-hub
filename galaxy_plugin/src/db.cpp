@@ -226,6 +226,35 @@ CREATE TABLE IF NOT EXISTS phone_messages (
 CREATE INDEX IF NOT EXISTS idx_phone_messages_status ON phone_messages(status);
 CREATE INDEX IF NOT EXISTS idx_phone_messages_thread ON phone_messages(thread_id);
 
+-- Persistent manual user/contact directory profiles. Merged with live aggregates
+-- from phone_messages/threads and the system owner card; intentionally NOT cleared
+-- by reset-runtime so manual contact curation survives runtime resets.
+CREATE TABLE IF NOT EXISTS user_profiles (
+  id TEXT PRIMARY KEY,
+  profile_key TEXT NOT NULL UNIQUE,
+  platform TEXT NOT NULL DEFAULT 'qq',
+  external_id TEXT NOT NULL DEFAULT '',
+  chat_key TEXT NOT NULL DEFAULT '',
+  display_name TEXT NOT NULL DEFAULT '',
+  group_label TEXT NOT NULL DEFAULT '未分组',
+  tags_json TEXT NOT NULL DEFAULT '[]',
+  notes TEXT NOT NULL DEFAULT '',
+  closeness REAL NOT NULL DEFAULT 0.5,
+  trust REAL NOT NULL DEFAULT 0.5,
+  priority TEXT NOT NULL DEFAULT 'normal',
+  pinned INTEGER NOT NULL DEFAULT 0,
+  starred INTEGER NOT NULL DEFAULT 0,
+  muted INTEGER NOT NULL DEFAULT 0,
+  archived INTEGER NOT NULL DEFAULT 0,
+  order_index INTEGER NOT NULL DEFAULT 0,
+  extra_json TEXT NOT NULL DEFAULT '{}',
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_user_profiles_group ON user_profiles(group_label);
+CREATE INDEX IF NOT EXISTS idx_user_profiles_platform ON user_profiles(platform);
+CREATE INDEX IF NOT EXISTS idx_user_profiles_updated ON user_profiles(updated_at);
+
 )SQL";
 
 // Split into two literals: MSVC C2026 limits a single string literal; the full

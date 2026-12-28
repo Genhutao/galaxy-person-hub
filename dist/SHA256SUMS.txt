@@ -1,5 +1,6 @@
-8874c564c192d4ec398ba9c2ebcc922f41d7ecb3f00d84f3998ea6f4fcfeee85  galaxy-person-plugin-1.0.0.zip
 25236931a8450a93a1506b4da3ca4519017bed4980c05e90f8f1bb006175e671  dsh-galaxy-person-1.0.0.zip
-3b51e6c459958a211700ac4e00eddd32c46e03c935377debabda4f5566097980  galaxy-person-hub-1.0.0-win64.zip
-de26f80061b4bb48f016a19262b395ad80d2df6e8d078dbb7645aa97de869c11  galaxy-standalone-1.0.0.zip
+afaf74ef1369413f700e4076f1c656e2d1020037f6e3939b17206e20c424cd2d  galaxy-person-hub-1.0.0-win64.zip
+d826394fa9cd990530c085f7f60ec52a92d049c42b7fdf644fab1761f7ffcbd8  galaxy-person-plugin-1.0.0.zip
 e181661e7c16ec808b95bba8f088a571d08ba626838fedb035dc34279d6e19c0  galaxy-qq-bridge-1.0.0.zip
+5134c9f536ad489e64bfc475087bdffda1fc855b3c5a876da7a4dba016d69444  galaxy-standalone-1.0.0.zip
+75916877d72ed70a619b735db949cc96bbcb1c58e97770d1e39c9ccf1f20af14  galaxy-ui-windows-x64-1.0.0.zip

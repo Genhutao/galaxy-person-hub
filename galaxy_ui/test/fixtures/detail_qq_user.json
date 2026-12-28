@@ -1,0 +1,499 @@
+{
+ "actions_recent": [
+  {
+   "actor": "admin",
+   "created_at": "2026-12-28T04:51:00.159Z",
+   "effect": {},
+   "error": null,
+   "evidence": [],
+   "executed_at": "2026-12-28T04:51:00.159Z",
+   "id": "act_726e328bb9e9be54",
+   "idempotency_key": null,
+   "intent": "manual_set",
+   "kind": "mind",
+   "params": {
+    "energy": 4.0,
+    "focus": 3.0,
+    "intoxication": 0.0,
+    "irritability": -2.0
+   },
+   "result": {
+    "energy": 74.0,
+    "focus": 68.0,
+    "hour_bucket": "2026-12-28 12",
+    "id": 1,
+    "intoxication": 0.0,
+    "irritability": 18.0,
+    "reason": "initial_baseline",
+    "updated_at": "2026-12-28T04:51:00.158Z",
+    "version": 1,
+    "vision_blur": 0,
+    "visual_clarity": 85.0
+   },
+   "roleplay": false,
+   "status": "executed",
+   "target": "mind_state",
+   "thread_id": null
+  },
+  {
+   "actor": "human_panel",
+   "created_at": "2026-12-28T04:51:00.157Z",
+   "effect": {},
+   "error": null,
+   "evidence": [],
+   "executed_at": null,
+   "id": "act_e100289d28be72c8",
+   "idempotency_key": null,
+   "intent": "send_user_message",
+   "kind": "message",
+   "params": {
+    "content": "收到，周六八点南门见！"
+   },
+   "result": {
+    "content": "收到，周六八点南门见！",
+    "created_at": "2026-12-28T04:51:00.157Z",
+    "error": null,
+    "evidence": [],
+    "id": "out_9a446625fd1c4f85",
+    "idempotency_key": "e2e_outbox_2",
+    "kind": "reply",
+    "receipt": {},
+    "retry_count": 0,
+    "sent_at": null,
+    "status": "pending",
+    "target": {
+     "channel": "qq",
+     "chat_key": "group:123456",
+     "group_id": "123456",
+     "kind": "group",
+     "to": "123456"
+    },
+    "thread_id": "thr_qq_658b48da9fb5"
+   },
+   "roleplay": false,
+   "status": "pending",
+   "target": "qq:group:123456",
+   "thread_id": "thr_qq_658b48da9fb5"
+  },
+  {
+   "actor": "human_panel",
+   "created_at": "2026-12-28T04:51:00.144Z",
+   "effect": {},
+   "error": null,
+   "evidence": [],
+   "executed_at": null,
+   "id": "act_8e767271828abefc",
+   "idempotency_key": null,
+   "intent": "send_user_message",
+   "kind": "message",
+   "params": {
+    "content": "好呀，周六爬山结束一起去吃拉面！"
+   },
+   "result": {
+    "content": "好呀，周六爬山结束一起去吃拉面！",
+    "created_at": "2026-12-28T04:51:00.143Z",
+    "error": null,
+    "evidence": [],
+    "id": "out_a208b37eda8b14b8",
+    "idempotency_key": "e2e_outbox_1",
+    "kind": "reply",
+    "receipt": {},
+    "retry_count": 0,
+    "sent_at": null,
+    "status": "pending",
+    "target": {
+     "channel": "qq",
+     "chat_key": "private:888001",
+     "kind": "private",
+     "to": "888001",
+     "user_id": "888001"
+    },
+    "thread_id": "thr_qq_b0000bc93359"
+   },
+   "roleplay": false,
+   "status": "pending",
+   "target": "qq:private:888001",
+   "thread_id": "thr_qq_b0000bc93359"
+  },
+  {
+   "actor": "api",
+   "created_at": "2026-12-28T04:51:00.141Z",
+   "effect": {
+    "source": "kb"
+   },
+   "error": null,
+   "evidence": [],
+   "executed_at": "2026-12-28T04:51:00.141Z",
+   "id": "act_92f4cd7f4ee1dcd2",
+   "idempotency_key": null,
+   "intent": "knowledge_create",
+   "kind": "memory",
+   "params": {
+    "canonical": "论文沟通规范"
+   },
+   "result": {
+    "card_id": "kn_d3c4f547c1134cb5",
+    "version": 1
+   },
+   "roleplay": false,
+   "status": "executed",
+   "target": "kn_d3c4f547c1134cb5",
+   "thread_id": null
+  },
+  {
+   "actor": "api",
+   "created_at": "2026-12-28T04:51:00.130Z",
+   "effect": {
+    "source": "kb"
+   },
+   "error": null,
+   "evidence": [],
+   "executed_at": "2026-12-28T04:51:00.130Z",
+   "id": "act_f9b86edefd098484",
+   "idempotency_key": null,
+   "intent": "knowledge_create",
+   "kind": "memory",
+   "params": {
+    "canonical": "拉面店偏好"
+   },
+   "result": {
+    "card_id": "kn_94052cf0486fd5b5",
+    "version": 1
+   },
+   "roleplay": false,
+   "status": "executed",
+   "target": "kn_94052cf0486fd5b5",
+   "thread_id": null
+  },
+  {
+   "actor": "api",
+   "created_at": "2026-12-28T04:51:00.128Z",
+   "effect": {
+    "source": "kb"
+   },
+   "error": null,
+   "evidence": [],
+   "executed_at": "2026-12-28T04:51:00.128Z",
+   "id": "act_efb93efde838dddb",
+   "idempotency_key": null,
+   "intent": "knowledge_create",
+   "kind": "memory",
+   "params": {
+    "canonical": "爬山装备清单"
+   },
+   "result": {
+    "card_id": "kn_e7f1485fc8c3a090",
+    "version": 1
+   },
+   "roleplay": false,
+   "status": "executed",
+   "target": "kn_e7f1485fc8c3a090",
+   "thread_id": null
+  },
+  {
+   "actor": "user",
+   "created_at": "2026-12-28T04:51:00.126Z",
+   "effect": {
+    "kind": "preference"
+   },
+   "error": null,
+   "evidence": [],
+   "executed_at": "2026-12-28T04:51:00.126Z",
+   "id": "act_fd80d5c30d9393c8",
+   "idempotency_key": null,
+   "intent": "remember",
+   "kind": "memory",
+   "params": {
+    "gist": "妈妈周日晚上有空，适合视频通话",
+    "kind": "preference"
+   },
+   "result": {
+    "gist": "妈妈周日晚上有空，适合视频通话",
+    "memory_id": "mem_6052e18e998b86f6"
+   },
+   "roleplay": false,
+   "status": "executed",
+   "target": "mem_6052e18e998b86f6",
+   "thread_id": null
+  },
+  {
+   "actor": "user",
+   "created_at": "2026-12-28T04:51:00.110Z",
+   "effect": {
+    "kind": "episode"
+   },
+   "error": null,
+   "evidence": [],
+   "executed_at": "2026-12-28T04:51:00.110Z",
+   "id": "act_ae4435c3b8abe15b",
+   "idempotency_key": null,
+   "intent": "remember",
+   "kind": "memory",
+   "params": {
+    "gist": "阿茶最近在喝龙井，周末常去茶室",
+    "kind": "episode"
+   },
+   "result": {
+    "gist": "阿茶最近在喝龙井，周末常去茶室",
+    "memory_id": "mem_a6c8f874b1c6ea76"
+   },
+   "roleplay": false,
+   "status": "executed",
+   "target": "mem_a6c8f874b1c6ea76",
+   "thread_id": null
+  },
+  {
+   "actor": "user",
+   "created_at": "2026-12-28T04:51:00.095Z",
+   "effect": {
+    "kind": "preference"
+   },
+   "error": null,
+   "evidence": [],
+   "executed_at": "2026-12-28T04:51:00.095Z",
+   "id": "act_7bbfc2b60c5544fd",
+   "idempotency_key": null,
+   "intent": "remember",
+   "kind": "memory",
+   "params": {
+    "gist": "林老师负责论文指导，喜欢先看提纲再看正文",
+    "kind": "preference"
+   },
+   "result": {
+    "gist": "林老师负责论文指导，喜欢先看提纲再看正文",
+    "memory_id": "mem_5d42e3fcf90108ba"
+   },
+   "roleplay": false,
+   "status": "executed",
+   "target": "mem_5d42e3fcf90108ba",
+   "thread_id": null
+  },
+  {
+   "actor": "user",
+   "created_at": "2026-12-28T04:51:00.070Z",
+   "effect": {
+    "kind": "episode"
+   },
+   "error": null,
+   "evidence": [],
+   "executed_at": "2026-12-28T04:51:00.070Z",
+   "id": "act_f1c69012659b0a3a",
+   "idempotency_key": null,
+   "intent": "remember",
+   "kind": "memory",
+   "params": {
+    "gist": "周末爬山小队周六早上八点集合，小林和阿哲都会去",
+    "kind": "episode"
+   },
+   "result": {
+    "gist": "周末爬山小队周六早上八点集合，小林和阿哲都会去",
+    "memory_id": "mem_b679093ac03a528e"
+   },
+   "roleplay": false,
+   "status": "executed",
+   "target": "mem_b679093ac03a528e",
+   "thread_id": null
+  },
+  {
+   "actor": "user",
+   "created_at": "2026-12-28T04:51:00.068Z",
+   "effect": {
+    "kind": "preference"
+   },
+   "error": null,
+   "evidence": [],
+   "executed_at": "2026-12-28T04:51:00.068Z",
+   "id": "act_ce5117bc7e884be9",
+   "idempotency_key": null,
+   "intent": "remember",
+   "kind": "memory",
+   "params": {
+    "gist": "小林（QQ 888001）是大学室友，喜欢独立游戏和拉面",
+    "kind": "preference"
+   },
+   "result": {
+    "gist": "小林（QQ 888001）是大学室友，喜欢独立游戏和拉面",
+    "memory_id": "mem_aad4747a5ea4990c"
+   },
+   "roleplay": false,
+   "status": "executed",
+   "target": "mem_aad4747a5ea4990c",
+   "thread_id": null
+  }
+ ],
+ "memories": [
+  {
+   "created_at": "2026-12-28T04:51:00.068Z",
+   "cues": [
+    "小林",
+    "拉面",
+    "独立游戏",
+    "QQ",
+    "888001",
+    "是大学室友",
+    "大学",
+    "学室",
+    "室友",
+    "大学室",
+    "学室友",
+    "大学室友",
+    "喜欢",
+    "欢独",
+    "独立",
+    "立游"
+   ],
+   "deleted_at": null,
+   "detail": "",
+   "epistemic": "user_said",
+   "gist": "小林（QQ 888001）是大学室友，喜欢独立游戏和拉面",
+   "id": "mem_aad4747a5ea4990c",
+   "kind": "preference",
+   "metadata_json": "{\"roleplay\":false}",
+   "source": "user_said",
+   "status": "active",
+   "thread_id": null,
+   "tombstone": 0,
+   "updated_at": "2026-12-28T04:51:00.068Z",
+   "valid_from": "2026-12-28T04:51:00.068Z",
+   "valid_to": null
+  }
+ ],
+ "ok": true,
+ "outbox_recent": [
+  {
+   "content": "好呀，周六爬山结束一起去吃拉面！",
+   "created_at": "2026-12-28T04:51:00.143Z",
+   "error": null,
+   "evidence": [],
+   "id": "out_a208b37eda8b14b8",
+   "idempotency_key": "e2e_outbox_1",
+   "kind": "reply",
+   "receipt": {},
+   "retry_count": 0,
+   "sent_at": null,
+   "status": "pending",
+   "target": {
+    "channel": "qq",
+    "chat_key": "private:888001",
+    "kind": "private",
+    "to": "888001",
+    "user_id": "888001"
+   },
+   "thread_id": "thr_qq_b0000bc93359"
+  }
+ ],
+ "persona_relationship": {
+  "abandonment_sensitivity": 0.5,
+  "closeness_need": 0.5,
+  "style": "secure",
+  "trust_default": 0.5
+ },
+ "recent_messages": [
+  {
+   "at": "2026-12-28T04:50:59.975Z",
+   "channel": "888001",
+   "content": "晚上一起吃饭吗？我发现一家超好吃的拉面店",
+   "delivered_at": null,
+   "direction": "in",
+   "external_message_id": "e2e_priv_1",
+   "id": "pmsg_e8fab858648f334a",
+   "kind": "message",
+   "meta": {
+    "channel": "888001",
+    "kind": "private",
+    "sender": "小林",
+    "user_id": "888001"
+   },
+   "platform": "qq",
+   "received_at": "2026-12-28T04:50:59.975Z",
+   "replied_at": null,
+   "reply_outbox_id": null,
+   "sender": "小林",
+   "status": "pending",
+   "text": "晚上一起吃饭吗？我发现一家超好吃的拉面店",
+   "thread_id": "thr_qq_b0000bc93359",
+   "user_id": "888001"
+  },
+  {
+   "at": "2026-12-28T04:50:59.987Z",
+   "channel": "888001",
+   "content": "对了，周末的展要一起去吗",
+   "delivered_at": null,
+   "direction": "in",
+   "external_message_id": "e2e_priv_2",
+   "id": "pmsg_1224af1e8e0bc346",
+   "kind": "message",
+   "meta": {
+    "channel": "888001",
+    "kind": "private",
+    "sender": "小林",
+    "user_id": "888001"
+   },
+   "platform": "qq",
+   "received_at": "2026-12-28T04:50:59.987Z",
+   "replied_at": null,
+   "reply_outbox_id": null,
+   "sender": "小林",
+   "status": "pending",
+   "text": "对了，周末的展要一起去吗",
+   "thread_id": "thr_qq_b0000bc93359",
+   "user_id": "888001"
+  }
+ ],
+ "related_threads": [
+  {
+   "active_role": null,
+   "created_at": "2026-12-28T04:50:59.973Z",
+   "event_count": 7,
+   "id": "thr_qq_b0000bc93359",
+   "kind": "platform",
+   "last_event_at": "2026-12-28T04:51:00.144Z",
+   "privacy": "personal",
+   "status": "active",
+   "summary": "",
+   "tags": [],
+   "title": "qq/888001",
+   "updated_at": "2026-12-28T04:50:59.973Z"
+  }
+ ],
+ "relationship": {
+  "closeness": 0.86,
+  "trust": 0.92
+ },
+ "user": {
+  "archived": false,
+  "chat_key": "private:888001",
+  "closeness": 0.86,
+  "created_at": "2026-12-28T04:51:00.034Z",
+  "display_name": "小林（密友）",
+  "external_id": "888001",
+  "extra": {},
+  "group_label": "密友",
+  "id": "up_962aeacff90d944d",
+  "last_message": "对了，周末的展要一起去吗",
+  "last_message_at": "2026-12-28T04:50:59.987Z",
+  "message_count": 2,
+  "muted": false,
+  "notes": "大学室友，喜欢探店和独立游戏；最近在准备作品集。",
+  "order_index": 0,
+  "pinned": true,
+  "platform": "qq",
+  "priority": "high",
+  "profile_key": "qq:private:888001",
+  "role_name": "",
+  "saved": true,
+  "source": "manual",
+  "starred": true,
+  "tags": [
+   "游戏搭子",
+   "拉面同好"
+  ],
+  "thread_count": 1,
+  "thread_ids": [
+   "thr_qq_b0000bc93359"
+  ],
+  "trust": 0.92,
+  "unread": 2,
+  "updated_at": "2026-12-28T04:51:00.034Z"
+ }
+}

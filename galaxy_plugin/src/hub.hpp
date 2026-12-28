@@ -220,6 +220,15 @@ public:
     json models_catalog();
     json reset_runtime_data(const json& body);
 
+    // User/contact directory (manual profiles merged with live phone/thread aggregates)
+    json users_list(const std::string& q, const std::string& group, const std::string& platform,
+                    const std::string& tag, bool include_archived, const std::string& sort);
+    json user_detail(const std::string& id);
+    json user_upsert(const json& body);
+    json user_patch(const std::string& id, const json& body);
+    json users_batch(const json& body);
+    json user_send_message(const std::string& id, const json& body);
+
     // context / prompts
     json context(const json& body);
     json prompts(int limit);

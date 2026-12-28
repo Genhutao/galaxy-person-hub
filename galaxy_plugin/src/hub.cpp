@@ -1419,10 +1419,13 @@ json PersonHub::reset_runtime_data(const json& body) {
     EventInput in;
     in.topic = "runtime_data_reset";
     in.producer = "user";
-    in.payload = {{"cleared", true}, {"model_assignments_kept", true}, {"include_persona", include_persona}};
+    // Note: user_profiles (manual contact directory curation) is intentionally
+    // omitted from `tables` above so runtime resets preserve it.
+    in.payload = {{"cleared", true}, {"model_assignments_kept", true}, {"include_persona", include_persona},
+                  {"user_profiles_kept", true}};
     json ev = events_.append(in);
     return json{{"ok", true}, {"cleared", true}, {"model_assignments_kept", true},
-                {"event_id", jstr(ev, "id", "")}};
+                {"user_profiles_kept", true}, {"event_id", jstr(ev, "id", "")}};
 }
 
 json PersonHub::agents_status() {

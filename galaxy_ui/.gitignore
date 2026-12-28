@@ -1,0 +1,17 @@
+# Flutter / Dart build outputs and local artifacts
+.dart_tool/
+.packages
+build/
+.flutter-plugins
+.flutter-plugins-dependencies
+.pub-cache/
+.pub/
+*.iml
+.idea/
+.vscode/
+# Local E2E screenshots/logs (curated docs images live under docs/screenshots/)
+artifacts/
+# Windows ephemeral files
+windows/flutter/ephemeral/
+windows/flutter/generated_plugin_registrant.*
+windows/flutter/generated_plugins.cmake

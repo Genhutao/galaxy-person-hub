@@ -51,6 +51,7 @@ add_executable(galaxy_person
   src/hub.cpp
   src/hub_chat.cpp
   src/hub_concept.cpp
+  src/user_directory.cpp
   src/api.cpp
   src/selftest.cpp
 )

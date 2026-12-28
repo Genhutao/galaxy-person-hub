@@ -97,6 +97,10 @@ DEFAULT_CONFIG: dict = {
         "api_key_env": "GALAXY_STANDALONE_GATEWAY_KEY",
         "allow_local_admin": True,
     },
+    "ui": {
+        "enabled": True,
+        "dir": "",
+    },
     "providers": DEFAULT_PROVIDERS,
     "main": {
         "provider": "deepseek",
@@ -361,7 +365,7 @@ def normalize_config(raw: Any, *, base: Optional[dict] = None) -> dict:
             fallbacks.append(entry)
     main["fallbacks"] = fallbacks
     # Sections that must be dicts.
-    for section in ("hub", "phone_runtime", "qq_bridge", "gateway", "hub_env", "llm"):
+    for section in ("hub", "phone_runtime", "qq_bridge", "gateway", "ui", "hub_env", "llm"):
         if not isinstance(cfg.get(section), dict):
             cfg[section] = copy.deepcopy(DEFAULT_CONFIG.get(section, {}))
     # hub_env values are strings.
@@ -388,7 +392,9 @@ def validate_config(cfg: dict) -> list:
         if not _is_int(val) or not (1 <= val <= 65535):
             errors.append(f"{section}.{key} 必须是 1..65535 的整数")
 
-    for section in ("hub", "phone_runtime", "qq_bridge", "gateway"):
+    for section in ("hub", "phone_runtime", "qq_bridge", "gateway", "ui"):
+        if section not in cfg:
+            continue
         sec = cfg.get(section)
         if not isinstance(sec, dict):
             errors.append(f"{section} 必须是对象")
@@ -409,6 +415,12 @@ def validate_config(cfg: dict) -> list:
     gw_key_env = str(cfg["gateway"].get("api_key_env") or "").strip()
     if gw_key_env and not ENV_NAME_RE.match(gw_key_env):
         errors.append("gateway.api_key_env 必须是合法的环境变量名")
+    ui_sec = cfg.get("ui")
+    if ui_sec is not None and isinstance(ui_sec, dict):
+        if "enabled" in ui_sec and not isinstance(ui_sec.get("enabled"), bool):
+            errors.append("ui.enabled 必须是布尔值")
+        if "dir" in ui_sec and not isinstance(ui_sec.get("dir"), str):
+            errors.append("ui.dir 必须是字符串")
     hub_key_env = str(cfg["hub"].get("api_key_env") or "").strip()
     if hub_key_env and not ENV_NAME_RE.match(hub_key_env):
         errors.append("hub.api_key_env 必须是合法的环境变量名")
@@ -664,7 +676,7 @@ def _apply_patch_to_config(current: dict, patch: dict) -> dict:
                 else:
                     raise ConfigError(f"agents.{name} 必须是对象或 null")
             out["agents"] = agents
-        elif key in ("hub", "phone_runtime", "qq_bridge", "gateway", "main", "llm"):
+        elif key in ("hub", "phone_runtime", "qq_bridge", "gateway", "ui", "main", "llm"):
             if not isinstance(value, dict):
                 raise ConfigError(f"{key} 必须是对象")
             out[key] = deep_merge(out.get(key) or {}, value)

@@ -363,6 +363,9 @@ int run_server(Config cfg) {
 
     svr.set_error_handler([](const httplib::Request& req, httplib::Response& res) {
         if (res.status == 404 || res.status == 405) {
+            // Preserve handler-produced error bodies (e.g. "user not found: ...");
+            // only synthesize a generic body when no route matched.
+            if (!res.body.empty()) return;
             if (starts_with(req.path, "/v1/")) {
                 send_openai_error(res, res.status, res.status == 404 ? "not found" : "method not allowed", "not_found");
             } else if (starts_with(req.path, "/api")) {
@@ -597,6 +600,41 @@ int run_server(Config cfg) {
     });
     POST(R"(/api/outbox/([^/]+)/deliver)", [&hub](const httplib::Request& req, httplib::Response& res) {
         send_json(res, 200, hub.outbox_deliver(url_decode(req.matches[1].str()), parse_body(req)));
+    });
+
+    // ---------------- user / contact directory ----------------
+    // Read endpoints are local-readable (no admin header); all writes use
+    // require_admin like model-providers. Register /batch before /:id so a key
+    // named "batch" is never swallowed by the parameter route.
+    GET("/api/users", [&hub](const httplib::Request& req, httplib::Response& res) {
+        send_json(res, 200, hub.users_list(qp(req, "q"), qp(req, "group"), qp(req, "platform"),
+                                           qp(req, "tag"), qbool(req, "include_archived", false),
+                                           qp(req, "sort", "updated")));
+    });
+    POST("/api/users", [&hub, &require_admin](const httplib::Request& req, httplib::Response& res) {
+        require_admin(req, "user profile write");
+        send_json(res, 200, hub.user_upsert(parse_body(req)));
+    });
+    POST("/api/users/batch", [&hub, &require_admin](const httplib::Request& req, httplib::Response& res) {
+        require_admin(req, "user batch update");
+        send_json(res, 200, hub.users_batch(parse_body(req)));
+    });
+    POST(R"(/api/users/([^/]+)/message)", [&hub, &require_admin](const httplib::Request& req, httplib::Response& res) {
+        require_admin(req, "user message send");
+        send_json(res, 200, hub.user_send_message(url_decode(req.matches[1].str()), parse_body(req)));
+    });
+    POST(R"(/api/users/([^/]+)/archive)", [&hub, &require_admin](const httplib::Request& req, httplib::Response& res) {
+        require_admin(req, "user archive");
+        json body = parse_body(req);
+        if (!body.contains("archived")) body["archived"] = true;
+        send_json(res, 200, hub.user_patch(url_decode(req.matches[1].str()), body));
+    });
+    GET(R"(/api/users/([^/]+))", [&hub](const httplib::Request& req, httplib::Response& res) {
+        send_json(res, 200, hub.user_detail(url_decode(req.matches[1].str())));
+    });
+    POST(R"(/api/users/([^/]+))", [&hub, &require_admin](const httplib::Request& req, httplib::Response& res) {
+        require_admin(req, "user profile update");
+        send_json(res, 200, hub.user_patch(url_decode(req.matches[1].str()), parse_body(req)));
     });
 
     // ---------------- memory ----------------

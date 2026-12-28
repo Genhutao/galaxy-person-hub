@@ -12,6 +12,11 @@ POST /api/standalone/chat          (native JSON or SSE)
 GET  /api/standalone/models        (configured + Hub providers, merged, no keys)
 POST /api/standalone/reload
 POST /api/standalone/stop
+GET  /ui, /ui/<path>               Flutter Web static hosting (SPA fallback)
+GET  /main.dart.js, /assets/...    root --base-href / Flutter asset fallback
+ANY  /gateway/{hub,phone,qq}/...   same-origin loopback-only reverse proxy
+GET  /api/ui/layouts               persisted dashboard layouts
+POST /api/ui/layouts
 
 Security defaults
 -----------------
@@ -30,6 +35,7 @@ from __future__ import annotations
 
 import copy
 import hmac
+import http.client
 import json
 import os
 import re
@@ -40,8 +46,9 @@ import traceback
 import uuid
 from datetime import datetime, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
 from typing import Any, Optional
-from urllib.parse import urlsplit
+from urllib.parse import unquote, urlsplit
 
 from . import __version__
 from .config import (
@@ -62,6 +69,22 @@ from .config import (
 from .errors import ConfigError, InvalidRequest, StandaloneError
 from .llm import chunk_text, estimate_tokens
 from .net import probe_health, request_json
+from .ui_host import (
+    LOOPBACK_HOSTNAMES,
+    MAX_LAYOUT_DATA_BYTES,
+    MAX_PROXY_RESPONSE_BYTES,
+    LAYOUT_ID_RE,
+    cache_control_for,
+    is_flutter_root_asset,
+    layout_data_size,
+    load_layouts,
+    mime_for,
+    missing_ui_html,
+    resolve_ui_dir,
+    safe_relative_path,
+    save_layouts,
+    ui_enabled,
+)
 from .orchestrator import (
     EMPTY_REPLY_FALLBACK,
     Orchestrator,
@@ -74,6 +97,24 @@ VERSION = __version__
 SERVICE_NAME = "galaxy-standalone"
 _LOOPBACK = {"127.0.0.1", "::1", "::ffff:127.0.0.1", "localhost"}
 _ADMIN_TRUE = {"1", "true", "yes"}
+_PROXY_TARGETS = {"hub": "hub", "phone": "phone_runtime", "qq": "qq_bridge"}
+_PROXY_TIMEOUTS = {"phone": 180.0, "qq": 150.0}
+_HOP_BY_HOP_HEADERS = frozenset(
+    {
+        "host",
+        "connection",
+        "keep-alive",
+        "proxy-connection",
+        "proxy-authenticate",
+        "proxy-authorization",
+        "transfer-encoding",
+        "content-length",
+        "upgrade",
+        "te",
+        "trailer",
+        "trailers",
+    }
+)
 
 
 def iso_now() -> str:
@@ -852,17 +893,24 @@ class GatewayHandler(BaseHTTPRequestHandler):
     def _app(self) -> GatewayApp:
         return self.server.app  # type: ignore[attr-defined]
 
-    def _send_bytes(self, status: int, body: bytes, content_type: str, extra_headers: Optional[dict] = None) -> None:
+    def _send_bytes(self, status: int, body: bytes, content_type: str, extra_headers: Any = None) -> None:
+        extra = list(extra_headers.items()) if isinstance(extra_headers, dict) else list(extra_headers or [])
+        extra_keys = {str(k).lower() for k, _ in extra}
         try:
             self.send_response(int(status))
             self.send_header("Content-Type", content_type)
             self.send_header("Content-Length", str(len(body)))
-            self.send_header("Cache-Control", "no-store")
+            if "cache-control" not in extra_keys:
+                self.send_header("Cache-Control", "no-store")
             self.send_header("X-Content-Type-Options", "nosniff")
-            for k, v in (extra_headers or {}).items():
-                self.send_header(k, v)
+            for k, v in extra:
+                lk = str(k).lower()
+                if lk in ("content-type", "content-length") or lk in _HOP_BY_HOP_HEADERS:
+                    continue
+                clean_v = str(v).replace("\r", "").replace("\n", "")
+                self.send_header(str(k), clean_v)
             self.end_headers()
-            if body:
+            if body and getattr(self, "command", "") != "HEAD":
                 self.wfile.write(body)
             self.wfile.flush()
         except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError, OSError):
@@ -938,6 +986,329 @@ class GatewayHandler(BaseHTTPRequestHandler):
             return json.loads(text)
         except ValueError as exc:
             raise StandaloneError("请求体不是合法 JSON", code="invalid_json", status=400, detail=str(exc)[:120])
+
+    # -- UI static hosting, same-origin proxy and layouts -------------------
+    def _origin_allowed(self) -> bool:
+        origin = self.headers.get("Origin")
+        if origin is None or not str(origin).strip():
+            return True
+        host_header = str(self.headers.get("Host") or "").strip()
+        if not host_header:
+            return False
+        try:
+            o = urlsplit(str(origin).strip())
+            h = urlsplit("//" + host_header)
+            if (o.scheme or "").lower() not in ("http", "https") or not o.hostname or not h.hostname:
+                return False
+            o_port = o.port if o.port is not None else (443 if o.scheme.lower() == "https" else 80)
+            h_port = h.port if h.port is not None else (443 if o.scheme.lower() == "https" else 80)
+            return (o.hostname.lower(), o_port) == (h.hostname.lower(), h_port)
+        except ValueError:
+            return False
+
+    def _ui_api_auth_ok(self, app: GatewayApp) -> bool:
+        key = app.gateway_key()
+        if key:
+            if app.bearer_ok(self.headers) or app.admin_header(self.headers):
+                return True
+            self._send_auth_failure((401, "unauthorized", "需要 Authorization: Bearer <gateway key> 或 X-Galaxy-Admin"))
+            return False
+        if app.is_local(self.client_address):
+            return True
+        self._send_auth_failure((401, "unauthorized", "需要 Authorization: Bearer <gateway key>"))
+        return False
+
+    def _send_static_file(self, path: Path) -> None:
+        try:
+            data = path.read_bytes()
+        except OSError:
+            self._send_error(404, "not_found", "资源不存在")
+            return
+        self._send_bytes(
+            200,
+            data,
+            mime_for(path),
+            {
+                "Cache-Control": cache_control_for(path),
+                "Service-Worker-Allowed": "/ui/",
+            },
+        )
+
+    def _send_ui_missing_page(self, app: GatewayApp, ui_dir: Path) -> None:
+        self._send_bytes(
+            200,
+            missing_ui_html(Path(app.store.home), ui_dir),
+            "text/html; charset=utf-8",
+            {"Cache-Control": "no-cache", "Service-Worker-Allowed": "/ui/"},
+        )
+
+    def _handle_ui_static(self, app: GatewayApp, raw_path: str) -> None:
+        if raw_path == "/ui":
+            self._send_bytes(
+                302,
+                b"",
+                "text/plain; charset=utf-8",
+                {"Location": "/ui/", "Service-Worker-Allowed": "/ui/"},
+            )
+            return
+        decoded = unquote(raw_path)
+        rel = decoded[len("/ui/") :] if decoded.startswith("/ui/") else ""
+        ui_dir = resolve_ui_dir(app.store)
+        index_path = safe_relative_path(ui_dir, "index.html")
+        index_ok = bool(index_path is not None and index_path.is_file())
+
+        # Traversal / backslash attempts are always rejected (never SPA fallback).
+        raw_segments = rel.split("/")
+        if ".." in raw_segments or "\\" in rel or "\x00" in rel:
+            self._send_error(404, "not_found", "资源不存在")
+            return
+        if not ui_enabled(app.cfg):
+            self._send_error(404, "ui_disabled", "Web 用户界面已在配置中禁用")
+            return
+        if rel in ("", "index.html"):
+            if index_ok and index_path is not None:
+                self._send_static_file(index_path)
+            else:
+                self._send_ui_missing_page(app, ui_dir)
+            return
+        target = safe_relative_path(ui_dir, rel)
+        if target is None or target.name.lower().endswith(".symbols"):
+            self._send_error(404, "not_found", "资源不存在")
+            return
+        if target.is_file():
+            self._send_static_file(target)
+            return
+        last_seg = rel.rstrip("/").rsplit("/", 1)[-1]
+        if last_seg and "." not in last_seg:
+            if index_ok and index_path is not None:
+                self._send_static_file(index_path)
+            else:
+                self._send_ui_missing_page(app, ui_dir)
+            return
+        self._send_error(404, "not_found", "资源不存在")
+
+    def _try_ui_root_asset(self, app: GatewayApp, raw_path: str) -> bool:
+        decoded = unquote(raw_path)
+        if not is_flutter_root_asset(decoded) or not ui_enabled(app.cfg):
+            return False
+        rel = decoded.lstrip("/")
+        if not rel or ".." in rel.split("/") or "\\" in rel or rel.lower().endswith(".symbols"):
+            return False
+        ui_dir = resolve_ui_dir(app.store)
+        target = safe_relative_path(ui_dir, rel)
+        if target is not None and target.is_file():
+            self._send_static_file(target)
+            return True
+        return False
+
+    def _handle_layouts(self, app: GatewayApp, method: str, body_bytes: bytes) -> None:
+        if not self._origin_allowed():
+            self._send_json(403, {"ok": False, "code": "ORIGIN_FORBIDDEN", "error": "跨源请求被拒绝"})
+            return
+        if not self._ui_api_auth_ok(app):
+            return
+        if method == "GET":
+            with app._lock:
+                layouts = load_layouts(app.store.home)
+            self._send_json(200, {"ok": True, "layouts": layouts})
+            return
+        payload = self._parse_json(body_bytes)
+        if not isinstance(payload, dict):
+            raise InvalidRequest("请求体必须是 JSON 对象")
+        lid = payload.get("id")
+        if not isinstance(lid, str) or not LAYOUT_ID_RE.match(lid):
+            raise StandaloneError("布局 id 非法（需匹配 ^[A-Za-z0-9_-]{1,64}$）", code="invalid_layout_id", status=400)
+        if "data" not in payload:
+            raise InvalidRequest("缺少 data 字段")
+        data = payload["data"]
+        try:
+            size = layout_data_size(data)
+        except (TypeError, ValueError):
+            raise InvalidRequest("data 必须是可序列化的 JSON")
+        if size > MAX_LAYOUT_DATA_BYTES:
+            raise StandaloneError("布局 data 超过 256KB 上限", code="layout_too_large", status=413)
+        with app._lock:
+            layouts = load_layouts(app.store.home)
+            layouts[lid] = data
+            save_layouts(app.store.home, layouts)
+        self._send_json(200, {"ok": True, "id": lid})
+
+    def _proxy_forward_headers(self, app: GatewayApp, target: str) -> dict:
+        hop = set(_HOP_BY_HOP_HEADERS)
+        for token in str(self.headers.get("Connection") or "").split(","):
+            if token.strip():
+                hop.add(token.strip().lower())
+        fwd: dict = {}
+        for k, v in self.headers.items():
+            lk = k.lower()
+            if lk in hop or lk.startswith("proxy-"):
+                continue
+            if lk in ("origin", "referer", "accept-encoding", "x-galaxy-admin", "x-qq-bridge-admin", "authorization"):
+                continue
+            fwd[str(k)] = str(v)
+        fwd["Accept"] = self.headers.get("Accept") or "*/*"
+        fwd["Accept-Encoding"] = "identity"
+        fwd["Connection"] = "close"
+
+        env = app.store.env if app.store is not None else {}
+        if target in ("hub", "phone"):
+            hub_cfg = app.cfg.get("hub") if isinstance(app.cfg.get("hub"), dict) else {}
+            hub_env_name = str(hub_cfg.get("api_key_env") or "GALAXY_PLUGIN_API_KEY").strip()
+            has_client_key = any(k.lower() == "x-galaxy-key" for k in fwd)
+            if not has_client_key:
+                hub_key = (env.get(hub_env_name) if env else None) or (env.get("GALAXY_PLUGIN_API_KEY") if env else None)
+                hub_key = hub_key or os.environ.get(hub_env_name) or os.environ.get("GALAXY_PLUGIN_API_KEY")
+                if hub_key:
+                    fwd["X-Galaxy-Key"] = str(hub_key)
+            fwd["X-Galaxy-Admin"] = "1"
+        else:
+            qq_cfg = app.cfg.get("qq_bridge") if isinstance(app.cfg.get("qq_bridge"), dict) else {}
+            admin_env = str(qq_cfg.get("admin_key_env") or "QQ_BRIDGE_ADMIN_KEY").strip()
+            admin_key = (env.get(admin_env) if env else None) or os.environ.get(admin_env)
+            if admin_key:
+                fwd["X-QQ-Bridge-Admin"] = str(admin_key)
+        return fwd
+
+    def _handle_gateway_proxy(self, app: GatewayApp, method: str, raw_path: str, query: str, body_bytes: Optional[bytes]) -> None:
+        if not self._origin_allowed():
+            self._send_json(403, {"ok": False, "code": "ORIGIN_FORBIDDEN", "error": "跨源请求被拒绝"})
+            return
+        if raw_path in ("/gateway", "/gateway/"):
+            self._send_error(404, "unknown_proxy_target", "未知的代理目标（支持 hub / phone / qq）")
+            return
+        remainder = raw_path[len("/gateway/") :]
+        target, _sep, tail = remainder.partition("/")
+        if target not in _PROXY_TARGETS:
+            self._send_error(404, "unknown_proxy_target", f"未知的代理目标：{target}")
+            return
+
+        decoded_tail = unquote(tail)
+        rest = tail.lstrip("/")
+        if (
+            tail.startswith("//")
+            or decoded_tail.startswith("//")
+            or unquote(rest).lstrip("/").lower().startswith(("http://", "https://"))
+            or "\\" in decoded_tail
+            or any(ord(ch) < 32 for ch in decoded_tail)
+        ):
+            self._send_error(400, "invalid_proxy_path", "非法的代理路径")
+            return
+
+        if method == "OPTIONS":
+            self._send_bytes(204, b"", "text/plain; charset=utf-8", {"Allow": "GET, POST, PUT, DELETE, PATCH, OPTIONS"})
+            return
+        if method not in ("GET", "POST", "PUT", "DELETE", "PATCH", "HEAD"):
+            self._send_error(405, "method_not_allowed", f"代理不支持的方法：{method}")
+            return
+        if not self._ui_api_auth_ok(app):
+            return
+
+        section_key = _PROXY_TARGETS[target]
+        sec = app.cfg.get(section_key) if isinstance(app.cfg.get(section_key), dict) else {}
+        base_url = str(sec.get("url") or "").strip()
+        try:
+            base_split = urlsplit(base_url)
+            scheme = (base_split.scheme or "").lower()
+            hostname = (base_split.hostname or "").lower()
+            port = base_split.port or (443 if scheme == "https" else 80)
+        except ValueError:
+            self._send_error(502, "gateway_upstream_unreachable", "上游 URL 配置无效")
+            return
+        if scheme not in ("http", "https") or hostname not in LOOPBACK_HOSTNAMES:
+            self._send_json(403, {"ok": False, "code": "proxy_non_loopback_forbidden", "error": "代理目标必须是本机回环地址"})
+            return
+
+        base_path = (base_split.path or "").rstrip("/")
+        up_path = (base_path + "/" + rest) if rest else (base_path + "/")
+        if query:
+            up_path = f"{up_path}?{query}"
+
+        if body_bytes is None:
+            body_bytes = self._read_body() if method in ("POST", "PUT", "PATCH", "DELETE") else b""
+
+        if target == "hub":
+            timeout = 180.0 if "/api/turn" in raw_path else 90.0
+        else:
+            timeout = _PROXY_TIMEOUTS.get(target, 90.0)
+
+        fwd_headers = self._proxy_forward_headers(app, target)
+        conn: Any = None
+        try:
+            if scheme == "https":
+                conn = http.client.HTTPSConnection(hostname, port, timeout=timeout)
+            else:
+                conn = http.client.HTTPConnection(hostname, port, timeout=timeout)
+            conn.request(method, up_path, body=(body_bytes if (body_bytes or method in ("POST", "PUT", "PATCH", "DELETE")) else None), headers=fwd_headers)
+            resp = conn.getresponse()
+            content_type = resp.getheader("Content-Type") or "application/octet-stream"
+
+            if content_type.lower().startswith("text/event-stream"):
+                try:
+                    self.send_response(int(resp.status))
+                    self.send_header("Content-Type", content_type)
+                    self.send_header("Cache-Control", "no-cache")
+                    self.send_header("Connection", "close")
+                    self.send_header("X-Accel-Buffering", "no")
+                    self.end_headers()
+                    self.close_connection = True
+                    self.wfile.flush()
+                    while True:
+                        chunk = resp.read1(65536)
+                        if not chunk:
+                            break
+                        self.wfile.write(chunk)
+                        self.wfile.flush()
+                except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError, OSError):
+                    self.close_connection = True
+                finally:
+                    try:
+                        conn.close()
+                    except Exception:
+                        pass
+                return
+
+            raw = resp.read(MAX_PROXY_RESPONSE_BYTES + 1)
+            status = int(resp.status)
+            out_headers = []
+            for k, v in resp.getheaders():
+                lk = k.lower()
+                if lk in _HOP_BY_HOP_HEADERS or lk.startswith("proxy-") or lk in ("content-type", "server", "date"):
+                    continue
+                out_headers.append((k, v))
+            conn.close()
+            if len(raw) > MAX_PROXY_RESPONSE_BYTES:
+                self._send_error(502, "proxy_response_too_large", "上游响应超过 64MB 上限")
+                return
+            self._send_bytes(status, raw, content_type, out_headers)
+        except Exception as exc:  # noqa: BLE001 - upstream failures become structured 502
+            try:
+                if conn is not None:
+                    conn.close()
+            except Exception:
+                pass
+            message = f"{type(exc).__name__}: {exc}"[:240]
+            secrets = []
+            env = app.store.env if app.store is not None else {}
+            for s in (
+                app.gateway_key(),
+                (env or {}).get("GALAXY_PLUGIN_API_KEY"),
+                os.environ.get("GALAXY_PLUGIN_API_KEY"),
+                (env or {}).get("QQ_BRIDGE_ADMIN_KEY"),
+                os.environ.get("QQ_BRIDGE_ADMIN_KEY"),
+            ):
+                if s and isinstance(s, str):
+                    secrets.append(s)
+            for s in secrets:
+                message = message.replace(s, "***")
+            self._send_json(
+                502,
+                {
+                    "ok": False,
+                    "code": "gateway_upstream_unreachable",
+                    "target": target,
+                    "error": message,
+                },
+            )
 
     # -- SSE ---------------------------------------------------------------
     def _start_sse(self) -> bool:
@@ -1067,10 +1438,24 @@ class GatewayHandler(BaseHTTPRequestHandler):
             self._send_error(500, "internal_error", "服务器内部错误（细节已记录日志，未回显请求内容）")
 
     def _dispatch(self, app: GatewayApp, method: str, raw_body: Optional[bytes]) -> None:
-        path = urlsplit(self.path).path or "/"
+        parsed_url = urlsplit(self.path)
+        raw_path = parsed_url.path or "/"
+        path = raw_path
         if len(path) > 1 and path.endswith("/"):
             path = path.rstrip("/")
-        if method == "GET":
+
+        if raw_path == "/gateway" or raw_path.startswith("/gateway/"):
+            self._handle_gateway_proxy(app, method, raw_path, parsed_url.query, raw_body)
+            return
+
+        if path == "/api/ui/layouts" and method in ("GET", "POST"):
+            self._handle_layouts(app, method, raw_body if raw_body is not None else b"")
+            return
+
+        if method in ("GET", "HEAD"):
+            if raw_path == "/ui" or raw_path.startswith("/ui/"):
+                self._handle_ui_static(app, raw_path)
+                return
             if path == "/health":
                 self._send_json(200, app.health_payload())
                 return
@@ -1109,6 +1494,8 @@ class GatewayHandler(BaseHTTPRequestHandler):
                     self._send_auth_failure(fail)
                     return
                 self._send_json(200, app.standalone_models_payload())
+                return
+            if self._try_ui_root_asset(app, raw_path):
                 return
             self._send_error(404, "not_found", f"未知路径：GET {path}")
             return
@@ -1205,15 +1592,22 @@ class GatewayHandler(BaseHTTPRequestHandler):
         self._handle("POST", raw)
 
     def do_PUT(self) -> None:  # noqa: N802
-        self._send_error(405, "method_not_allowed", "不支持的 HTTP 方法：PUT")
+        self._handle("PUT", None)
 
     def do_DELETE(self) -> None:  # noqa: N802
-        self._send_error(405, "method_not_allowed", "不支持的 HTTP 方法：DELETE")
+        self._handle("DELETE", None)
 
     def do_PATCH(self) -> None:  # noqa: N802
-        self._send_error(405, "method_not_allowed", "不支持的 HTTP 方法：PATCH")
+        self._handle("PATCH", None)
+
+    def do_HEAD(self) -> None:  # noqa: N802
+        self._handle("HEAD", b"")
 
     def do_OPTIONS(self) -> None:  # noqa: N802
+        raw_path = urlsplit(self.path).path or "/"
+        if raw_path == "/gateway" or raw_path.startswith("/gateway/"):
+            self._handle("OPTIONS", b"")
+            return
         self._send_bytes(
             204,
             b"",
@@ -1324,4 +1718,5 @@ __all__ = [
     "serve_gateway",
     "build_galaxy_meta",
     "ensure_usage",
+    "resolve_ui_dir",
 ]

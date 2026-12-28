@@ -9,6 +9,7 @@ Contents (in a flat zip root):
   run.cmd                       Windows launcher (``python -m galaxy_standalone run``)
   README.md                     package README
   config.example.json           default config (no real keys)
+  ui/                           optional prebuilt Flutter Web bundle (only with --ui-dir)
 
 Never included: config.json / literal keys, data/, logs/, run/, __pycache__,
 *.pyc, NeroNet, QQ installer, yt-dlp, git metadata, tests.  Does not download
@@ -23,6 +24,7 @@ import re
 import sys
 import zipfile
 from pathlib import Path
+from typing import Optional
 
 ROOT = Path(__file__).resolve().parents[2]
 DIST = ROOT / "dist"
@@ -71,6 +73,30 @@ def iter_py_files(base: Path, arc_prefix: str) -> list:
     return out
 
 
+def iter_ui_files(base: Path) -> list:
+    """Yield ``(source, arcname)`` for a prebuilt Flutter Web directory under ``ui/``."""
+    base = Path(base).expanduser().resolve()
+    if not base.is_dir() or not (base / "index.html").is_file():
+        raise ValueError(f"--ui-dir 必须指向包含 index.html 的构建目录：{base}")
+    out = []
+    root = base.resolve()
+    for path in sorted(base.rglob("*")):
+        if not path.is_file():
+            continue
+        if path.name in (".DS_Store", "Thumbs.db") or path.suffix == ".pyc" or "__pycache__" in path.parts:
+            continue
+        resolved = path.resolve()
+        try:
+            if not resolved.is_relative_to(root):
+                continue
+        except AttributeError:  # pragma: no cover
+            if root not in resolved.parents and resolved != root:
+                continue
+        rel = path.relative_to(base).as_posix()
+        out.append((path, f"ui/{rel}"))
+    return out
+
+
 def load_default_config() -> dict:
     sys.path.insert(0, str(ROOT))
     try:
@@ -84,7 +110,7 @@ def load_default_config() -> dict:
             pass
 
 
-def build_zip(out_path: Path, *, include_hub: bool = True, quiet: bool = False) -> dict:
+def build_zip(out_path: Path, *, include_hub: bool = True, quiet: bool = False, ui_dir: Optional[Path] = None) -> dict:
     version = read_version()
     out_path = Path(out_path)
     out_path.parent.mkdir(parents=True, exist_ok=True)
@@ -112,6 +138,8 @@ def build_zip(out_path: Path, *, include_hub: bool = True, quiet: bool = False) 
         entries.append((None, "README.md", b"# Galaxy Standalone\n"))
 
     entries.append((None, "run.cmd", RUN_CMD.encode("utf-8")))
+    if ui_dir is not None:
+        entries += [(p, arc, None) for p, arc in iter_ui_files(Path(ui_dir))]
     cfg = load_default_config()
     # Guarantee no secrets leak into the example config.
     for p in cfg.get("providers", []):
@@ -140,6 +168,7 @@ def build_zip(out_path: Path, *, include_hub: bool = True, quiet: bool = False) 
         "has_hub_exe": any(w["name"] == "bin/galaxy_person.exe" for w in written),
         "has_qq_bridge": any(w["name"].startswith("galaxy_qq_bridge/") for w in written),
         "has_phone_runtime": any(w["name"].startswith("galaxy_plugin/phone_runtime/") for w in written),
+        "has_ui": any(w["name"] == "ui/index.html" for w in written),
     }
     if not quiet:
         print(f"[package_standalone] {out_path}  ({summary['size_bytes']} bytes, {summary['entries']} files)")
@@ -156,12 +185,14 @@ def main(argv=None) -> int:
     parser = argparse.ArgumentParser(description="Package galaxy-standalone zip (no secrets/binaries besides Hub exe)")
     parser.add_argument("--out", default=None, help="output zip path (default: dist/galaxy-standalone-<version>.zip)")
     parser.add_argument("--no-hub-exe", action="store_true", help="exclude bin/galaxy_person.exe even if present")
+    parser.add_argument("--ui-dir", default=None, help="optional prebuilt Flutter Web directory to include as ui/ (default: not bundled)")
     parser.add_argument("--json", action="store_true", help="print machine-readable summary")
     args = parser.parse_args(argv)
     version = read_version()
     out = Path(args.out) if args.out else (DIST / f"galaxy-standalone-{version}.zip")
     try:
-        summary = build_zip(out, include_hub=not args.no_hub_exe, quiet=args.json)
+        ui_dir = Path(args.ui_dir).expanduser() if args.ui_dir else None
+        summary = build_zip(out, include_hub=not args.no_hub_exe, quiet=args.json, ui_dir=ui_dir)
     except Exception as exc:  # noqa: BLE001
         print(f"[package_standalone] failed: {type(exc).__name__}: {exc}", file=sys.stderr)
         return 1

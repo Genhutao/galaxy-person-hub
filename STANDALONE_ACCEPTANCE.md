@@ -88,3 +88,46 @@ python -m galaxy_standalone --home <DATA_HOME> run --detach | status | stop | do
 python -m galaxy_qq_bridge --home <QQ_HOME> serve --port 18095 --ingest-url http://127.0.0.1:18094/qq/onebot --hub-url http://127.0.0.1:18093
 python -m galaxy_qq_bridge --home <QQ_HOME> status | ensure [--download-only] | qr --out qr.png | start [--admin-pid PID] [--bot-pid PID --confirm-inject]
 ```
+
+---
+
+## 8. 阶段追加：Flutter 用户管理界面 + 用户目录后端 + 网关 UI 托管（2026-12-28）
+
+本轮在独立后端之上新增 **Dart + Flutter 3.50.4 管理界面**（`galaxy_ui/`，Web + Windows 桌面双端），并补齐其真实后端能力；全部功能均对接真实星核服务，无 mock 数据。详细使用说明、交互速查、架构与截图见 [`galaxy_ui/README.md`](galaxy_ui/README.md)。
+
+### 8.1 交付内容
+
+| 模块 | 内容 |
+|---|---|
+| **Flutter UI**（`galaxy_ui/`） | 深空极光视觉 + 8 视图：**用户管理**（星图/卡片/列表、节点拖拽定位、滚轮/滑杆/按钮缩放、适应屏幕、双击放大全屏视图、拖到分组/标签/星标/置顶/归档桶、列表与总览拖拽排序、批量栏+撤销、新建/编辑档案、关系滑块自动保存、Outbox 发消息、会话角色分配、布局持久化）、总览（可重排卡片）、记忆与知识、人格与心智、世界与手机、QQ 桥接（安全待命 + 三步确认受控注入）、模型与代理、系统与事件（事件流/Outbox/账本/看板/危险区重置） |
+| **C++ 用户目录**（`user_directory.cpp`） | `user_profiles` 持久表（reset-runtime 保留）；`GET/POST /api/users`、`GET/POST /api/users/{id}`、`POST /api/users/batch`、`POST /api/users/{id}/message`、`POST /api/users/{id}/archive`；聚合 `phone_messages` + `threads` + 主用户依恋槽 + 手工档案；QQ 消息写入统一 Outbox（target 与 `qq_app.py` 投递解析一致，幂等键去重）；修复 `parse_chat_params` 兼容 QQ 桥/Phone Runtime 的 `meta` 信封（`kind/group_id`） |
+| **网关 UI 托管与反代**（`galaxy_standalone/ui_host.py` + `server.py`/`config.py`） | `/ui/*` 静态托管（MIME/缓存/SPA 回退/路径穿越防护/未部署友好页/根路径资源兜底）、`/gateway/{hub,phone,qq}/*` 同源回环反代（注入 `X-Galaxy-Admin` 与可选 bridge admin key、校验回环目标与 Origin、超时/502 结构化错误）、`/api/ui/layouts` 原子持久化、`ui` 配置段、`package_standalone.py --ui-dir` |
+| **打包与部署** | `dist/galaxy-standalone-1.0.0.zip` 内置 Flutter Web（`ui/`）；新增 `dist/galaxy-ui-windows-x64-1.0.0.zip`；生产栈已更新并重启，`http://127.0.0.1:18096/ui/` 可用；`<home>/ui` 为当前构建；旧版备份于 `I:\AI-myfish-2\backup-ui-20261228\` |
+| **测试** | `tests/test_user_directory.py`（6）、`tests/test_standalone_ui.py`（14）、`galaxy_ui/test/*`（8 项 widget/交互）、`galaxy_ui/tool/e2e_stack.py` + `e2e_playwright.py`（22 项真实浏览器 E2E） |
+
+### 8.2 验收结果（最终）
+
+- **Flutter 静态分析**：`dart analyze lib test` → **0 error / 0 warning**（20 条 info：文档/风格提示）；`flutter analyze` 构建无错误。
+- **Flutter Widget/交互测试**：`flutter test` → **8 passed**（设计组件、`UserProfile` 解析、星座布局、详情面板合成数据 + 真实 Hub JSON fixture、星图选中/取消/双击/节点拖拽/缩放/滚轮/拖到分组桶、QQ 注入三步门禁与取消）。
+- **真实浏览器 E2E**（Playwright + Edge，1600×1000，隔离栈 `18193` Hub + `18196` 网关）：**22/22 checks passed**，0 浏览器控制台错误。覆盖：7 用户基线、节点拖拽坐标持久化、搜索、UI 新建用户（名称/分组/标签/备注落库）、卡片拖到「家人」桶、发送消息生成 QQ Outbox pending 项、双击放大+Esc 关闭、刷新后视图/节点/数据持久化、列表拖拽排序落库、总览卡片拖拽重排持久化、记忆/知识/人格/心智/世界/QQ 页面加载。
+- **后端 pytest 全量**（28 文件，含 `test_phone_runtime.py`、`test_user_directory.py`、`test_standalone_ui.py`）：**326 passed, 1 skipped**（5m34s；skipped 为默认关闭的 standalone 真实 Hub 集成测试）。其中新用户目录 6 项、UI 网关 14 项；既有 `test_standalone.py` 41 passed + 1 skipped、`test_qq_bridge.py` 44 passed、phone runtime 15 passed 不变。
+- **C++ 自检**：`galaxy_person.exe --selftest` → **ALL PASSED**。
+- **DSH 适配器 mock**：`node --test tests/test_dsh_plugin.mjs` → **51 passed**。
+- **构建**：`flutter build web --release --base-href /ui/ --no-web-resources-cdn` 成功（`build/web`，33 MB）；`flutter build windows --release` 成功（`galaxy_ui.exe` + `flutter_windows.dll` + `data/`）；Windows 进程启动验证：窗口标题 `Galaxy Person Hub`、`Responding=True`、Impeller 渲染后端启动。
+- **生产验证**：`18093/18094/18095/18096` 四服务健康；`/ui/`、`/ui/main.dart.js`、`/gateway/hub/health`、`/gateway/hub/api/users`、`/gateway/phone/apps`、`/gateway/qq/status`、`/api/ui/layouts` 全部 200；生产 `/ui/` 浏览器加载 0 错误；生产数据未被测试写入（用户目录仍仅 `self:owner`，布局为空）。
+
+### 8.3 生产入口
+
+- Web：`http://127.0.0.1:18096/ui/`（同源网关托管；同源 `/gateway/{hub,phone,qq}/...`）。
+- 桌面端：解压 `dist/galaxy-ui-windows-x64-1.0.0.zip` → `galaxy_ui.exe`（默认连接 `http://127.0.0.1:18096`）。
+- 一键启动/停止：`python -m galaxy_standalone --home I:\\AI-myfish-2\\standalone run --detach` / `stop`。
+
+### 8.4 如实未自动化验证 / 边界（详见 `galaxy_ui/README.md` §7）
+
+1. 浏览器 E2E 覆盖用户新建/标签/分组拖拽/排序/Outbox 消息/布局持久化；其余写操作（记忆新增/遗忘、KB 编辑、L4 手动写入/回滚、人格/角色/心智/模型/Provider 保存、维护巡检、Outbox 手动投递、系统重置、QQ 下载/安装/待命/注入）由后端 pytest、源码参数核对或 Widget 测试覆盖，未在浏览器中逐个点击。QQ/NeroNet 真实注入、下载、扫码按安全边界未执行。
+2. 记忆 L1/L2/L3 为空属正常（需真实对话/日切产生），UI 已给出完整空态说明。
+3. QQ 桥仍为“安全待命/手动受控注入”模式：个人 QQ 运行中，未注入/未关闭/未修改；OneBot 未配置 token。
+4. Windows 桌面端仅验证构建、启动、窗口标题与响应；受桌面会话限制未自动截取桌面窗口画面（同一 Dart 代码由 Web E2E 验证），未单独做桌面端自动化测试。
+5. Flutter Web CanvasKit 语义树按需生成，E2E 以 API 状态 + DOM 输入值 + 截图 + 关键语义文本共同判定。
+6. 星图按 20–50 节点验证；数百节点虚拟化/聚类压测未做；移动端触控布局未重点验证（1280–1920 桌面与窄窗逻辑已验证）。
+7. 生产库当前仅主用户，丰富演示截图来自隔离栈种子数据（`galaxy_ui/docs/screenshots/`）；生产接入 QQ 消息或手动建档后呈现完整效果。

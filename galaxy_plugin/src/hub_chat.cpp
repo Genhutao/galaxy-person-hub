@@ -63,7 +63,14 @@ ChatParams parse_chat_params(const json& body, const std::string& default_platfo
         p.has_layered = true;
         p.layered = true;
     }
-    p.metadata = body.contains("metadata") && body["metadata"].is_object() ? body["metadata"] : json::object();
+    if (body.contains("metadata") && body["metadata"].is_object()) {
+        p.metadata = body["metadata"];
+    } else if (body.contains("meta") && body["meta"].is_object()) {
+        // QQ bridge / Phone Runtime ingress envelopes use "meta" (kind, group_id, source).
+        p.metadata = body["meta"];
+    } else {
+        p.metadata = json::object();
+    }
     return p;
 }
 
