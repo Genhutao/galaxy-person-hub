@@ -1,0 +1,358 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<title>Galaxy 维护层 · 架构思维导图</title>
+<style>
+  :root{
+    --bg0:#050814; --bg1:#081126; --ink:#EAF2FF; --soft:#AEBDD9; --muted:#7C8CA8;
+    --cyan:#38E8FF; --violet:#A78BFA; --pink:#F472B6; --amber:#FBBF24; --mint:#34D399; --coral:#FB7185;
+    --line:rgba(255,255,255,.09); --card:rgba(11,19,40,.74);
+  }
+  *{box-sizing:border-box; margin:0; padding:0;}
+  html,body{background:var(--bg0);}
+  body{
+    font-family:"Segoe UI","Microsoft YaHei","PingFang SC",sans-serif;
+    color:var(--ink); -webkit-font-smoothing:antialiased;
+  }
+  .canvas{
+    position:relative; width:1600px; min-height:1200px; padding:26px 34px 22px;
+    background:
+      radial-gradient(900px 520px at 12% -6%, rgba(56,232,255,.14), transparent 62%),
+      radial-gradient(820px 600px at 86% 0%, rgba(167,139,250,.15), transparent 64%),
+      radial-gradient(760px 620px at 50% 108%, rgba(244,114,182,.10), transparent 64%),
+      linear-gradient(165deg,#071022 0%,#050814 46%,#080f24 100%);
+    overflow:hidden;
+  }
+  .stars{position:absolute; inset:0; pointer-events:none; z-index:0;}
+  .stars i{position:absolute; border-radius:50%; background:#fff;}
+  .grid{position:absolute; inset:0; pointer-events:none; opacity:.16;
+    background-image:linear-gradient(rgba(120,160,255,.12) 1px, transparent 1px), linear-gradient(90deg, rgba(120,160,255,.12) 1px, transparent 1px);
+    background-size:48px 48px; mask-image:radial-gradient(1000px 640px at 50% 35%, #000 20%, transparent 80%);
+  }
+  header{position:relative; z-index:3; display:flex; justify-content:space-between; align-items:flex-start; gap:24px;}
+  .eyebrow{display:flex; align-items:center; gap:8px; font-size:10px; letter-spacing:2.6px; font-weight:700; color:var(--cyan); text-transform:uppercase;}
+  .eyebrow .dot{width:6px; height:6px; border-radius:50%; background:var(--cyan); box-shadow:0 0 10px var(--cyan);}
+  h1{font-size:30px; line-height:1.18; font-weight:800; letter-spacing:.5px; margin-top:7px;
+     background:linear-gradient(92deg,#FFFFFF 10%,#BFEFFF 44%,#C4B5FD 64%,#F9A8D4 92%); -webkit-background-clip:text; background-clip:text; color:transparent;}
+  .subtitle{margin-top:7px; font-size:11.6px; color:var(--soft); line-height:1.55;}
+  .meta{display:flex; flex-direction:column; align-items:flex-end; gap:7px; padding-top:3px;}
+  .pill{display:inline-flex; align-items:center; gap:6px; padding:4px 10px; border-radius:999px; border:1px solid rgba(56,232,255,.3); background:rgba(56,232,255,.07); font-size:9.6px; font-weight:600; color:#BFF5FF; letter-spacing:.3px;}
+  .pill.violet{border-color:rgba(167,139,250,.32); background:rgba(167,139,250,.08); color:#DDD6FE;}
+  .meta .repo{font-size:9.6px; color:var(--muted); letter-spacing:.2px;}
+  .meta .repo b{color:var(--soft); font-weight:600; font-family:Consolas,monospace; font-size:9.3px;}
+
+  /* root */
+  .root{
+    position:relative; z-index:3; width:880px; margin:15px auto 0; text-align:center;
+    padding:13px 22px 13px; border-radius:18px;
+    background:linear-gradient(180deg, rgba(18,30,62,.92), rgba(10,17,38,.92));
+    border:1px solid rgba(120,170,255,.34);
+    box-shadow:0 14px 44px rgba(0,0,0,.45), 0 0 44px rgba(56,232,255,.12), inset 0 1px 0 rgba(255,255,255,.09);
+  }
+  .root:before{content:""; position:absolute; left:24px; right:24px; top:0; height:2px; border-radius:2px;
+    background:linear-gradient(90deg, transparent, var(--cyan), var(--violet), var(--pink), transparent); opacity:.9;}
+  .root h2{font-size:19px; font-weight:800; letter-spacing:.6px; display:inline-flex; align-items:center; gap:9px;}
+  .root h2 small{font-size:9.4px; font-weight:700; letter-spacing:1.6px; color:var(--cyan); background:rgba(56,232,255,.1); border:1px solid rgba(56,232,255,.28); padding:2px 7px; border-radius:999px;}
+  .root p{font-size:11px; color:#D7E4FB; line-height:1.55; margin-top:5px;}
+  .root p b{color:#fff; font-weight:700;}
+  .chips{display:flex; justify-content:center; flex-wrap:wrap; gap:6px; margin-top:8px;}
+  .chip{font-size:9.2px; font-weight:600; padding:3px 8px; border-radius:7px; color:var(--soft); background:rgba(255,255,255,.045); border:1px solid rgba(255,255,255,.1); font-family:Consolas,"Microsoft YaHei",monospace;}
+  .chip.c{color:#B8F6FF; border-color:rgba(56,232,255,.26); background:rgba(56,232,255,.08);}
+  .chip.v{color:#DDD6FE; border-color:rgba(167,139,250,.28); background:rgba(167,139,250,.09);}
+  .chip.a{color:#FDE68A; border-color:rgba(251,191,36,.28); background:rgba(251,191,36,.08);}
+
+  /* columns */
+  .columns{position:relative; z-index:3; display:grid; grid-template-columns:1fr 1fr 1fr; gap:22px; margin-top:26px; align-items:stretch;}
+  .col{display:flex; flex-direction:column; justify-content:space-between; gap:16px; min-width:0; height:100%;}
+  .card{
+    position:relative; border-radius:16px; padding:12px 14px 12px;
+    background:linear-gradient(180deg, rgba(12,22,46,.86), rgba(7,13,29,.88));
+    border:1px solid rgba(255,255,255,.1);
+    box-shadow:0 10px 30px rgba(0,0,0,.38), inset 0 1px 0 rgba(255,255,255,.06);
+    overflow:hidden;
+  }
+  .card:before{content:""; position:absolute; left:0; top:0; bottom:0; width:3px; background:var(--accent); opacity:.95; box-shadow:0 0 16px var(--accent);}
+  .card:after{content:""; position:absolute; right:-46px; top:-56px; width:150px; height:150px; border-radius:50%;
+    background:radial-gradient(circle, color-mix(in srgb, var(--accent) 22%, transparent), transparent 68%); pointer-events:none; opacity:.55;}
+  .card.cyan{--accent:var(--cyan);} .card.violet{--accent:var(--violet);} .card.pink{--accent:var(--pink);}
+  .card.amber{--accent:var(--amber);} .card.mint{--accent:var(--mint);} .card.coral{--accent:var(--coral);}
+  .chead{display:flex; align-items:center; gap:9px; margin-bottom:7px;}
+  .badge{flex:0 0 auto; width:24px; height:24px; border-radius:8px; display:inline-flex; align-items:center; justify-content:center;
+    font-size:13px; font-weight:800; color:#07101f; background:linear-gradient(135deg, var(--accent), #fff); box-shadow:0 0 14px color-mix(in srgb, var(--accent) 55%, transparent);}
+  .chead h2{font-size:14.2px; font-weight:800; letter-spacing:.4px; color:#fff;}
+  .chead .sub{display:block; font-size:8.8px; color:var(--muted); letter-spacing:.2px; margin-top:1px; font-family:Consolas,"Microsoft YaHei",monospace;}
+  .chead .right{margin-left:auto; font-size:8.6px; font-weight:700; letter-spacing:1px; color:var(--accent); text-transform:uppercase; opacity:.85;}
+
+  .sect{margin-top:7px; display:flex; align-items:center; gap:6px; font-size:10.4px; font-weight:800; color:#fff; letter-spacing:.3px;}
+  .sect:before{content:""; width:12px; height:1.5px; background:var(--accent); border-radius:2px; opacity:.9;}
+  .sect em{font-style:normal; font-size:8.5px; font-weight:700; letter-spacing:.7px; color:var(--accent); opacity:.8; margin-left:2px; text-transform:uppercase;}
+  .line{display:flex; gap:6px; font-size:10.35px; line-height:1.5; color:var(--soft); margin-top:4px; padding-left:2px;}
+  .line .b{flex:0 0 auto; color:var(--accent); font-weight:800; font-size:9.6px; margin-top:1px;}
+  .line b{color:#fff; font-weight:700;}
+  .line .code{font-family:Consolas,"Microsoft YaHei",monospace; font-size:9.5px; color:#D9E6FF; background:rgba(255,255,255,.055); border:1px solid rgba(255,255,255,.075); border-radius:5px; padding:0 4px; white-space:normal; overflow-wrap:anywhere; word-break:break-word; box-decoration-break:clone; -webkit-box-decoration-break:clone;}
+  .line .hl{color:#fff; font-weight:700;}
+  .line > span:last-child{min-width:0; overflow-wrap:anywhere; word-break:break-word;}
+  .step{display:flex; gap:8px; margin-top:6px; padding-left:2px;}
+  .step .n{flex:0 0 auto; width:16px; height:16px; border-radius:50%; background:rgba(56,232,255,.1); border:1px solid rgba(56,232,255,.42); color:#BFF6FF; font-size:8.8px; font-weight:800; display:inline-flex; align-items:center; justify-content:center; margin-top:1px; box-shadow:0 0 10px rgba(56,232,255,.18);}
+  .step .tx{font-size:10.3px; line-height:1.48; color:var(--soft);}
+  .step .tx b{color:#fff;}
+  .step .tx .code{font-family:Consolas,"Microsoft YaHei",monospace; font-size:9.4px; color:#D9E6FF; background:rgba(255,255,255,.055); border:1px solid rgba(255,255,255,.075); border-radius:5px; padding:0 4px; white-space:normal; overflow-wrap:anywhere; word-break:break-word; box-decoration-break:clone; -webkit-box-decoration-break:clone;}
+  .step .tx{min-width:0; overflow-wrap:anywhere; word-break:break-word;}
+  .step .tx .down{color:var(--accent); font-weight:700;}
+  .group{margin-top:7px; padding:6px 7px 7px; border-radius:9px; background:rgba(255,255,255,.028); border:1px solid rgba(255,255,255,.06);}
+  .group .gh{display:flex; align-items:center; gap:5px; font-size:9.5px; font-weight:800; color:#fff; margin-bottom:1px;}
+  .group .gh i{width:5px; height:5px; border-radius:50%; background:var(--accent); box-shadow:0 0 8px var(--accent);}
+  .group .gh span{font-size:8.4px; color:var(--muted); font-weight:600; margin-left:auto; font-family:Consolas,monospace;}
+  .foot{margin-top:8px; padding-top:6px; border-top:1px dashed rgba(255,255,255,.1); font-size:8.9px; color:var(--muted); line-height:1.5; display:flex; gap:5px; align-items:flex-start;}
+  .foot .fdot{flex:0 0 auto; width:5px; height:5px; border-radius:50%; background:var(--accent); margin-top:3px; box-shadow:0 0 8px var(--accent);}
+  .foot b{color:var(--soft); font-weight:600;}
+
+  /* cards fine-tune */
+  .c1 .card{--pad:14px;}
+  .legendbar{position:relative; z-index:3; margin-top:16px; display:flex; align-items:center; justify-content:center; gap:14px; flex-wrap:wrap;
+    font-size:8.9px; color:var(--muted); letter-spacing:.2px;}
+  .legendbar .lg{display:inline-flex; align-items:center; gap:5px;}
+  .legendbar .sw{width:14px; height:2px; border-radius:2px; background:var(--c); box-shadow:0 0 8px var(--c);}
+  .legendbar .sep{opacity:.35;}
+  #wires{position:absolute; inset:0; width:100%; height:100%; z-index:2; pointer-events:none; overflow:visible;}
+  #wires path{fill:none; stroke-width:1.5; stroke-linecap:round; opacity:.72; filter:drop-shadow(0 0 5px currentColor);}
+  #wires circle{filter:drop-shadow(0 0 6px currentColor);}
+</style>
+</head>
+<body>
+<div class="canvas" id="canvas">
+  <div class="grid"></div>
+  <div class="stars" id="stars"></div>
+
+  <header>
+    <div>
+      <div class="eyebrow"><span class="dot"></span>GALAXY · LAYERED MIND · 维护层</div>
+      <h1>维护层 · 架构思维导图</h1>
+      <div class="subtitle">意识层（主 AI）无工具 → 只输出 <b style="color:#fff">想 / 做 / 说 / 记忆 / 引用</b>；维护层独占 世界 · 手机 · 时间 工具 → 翻译 · 校验 · 执行 · 回传</div>
+    </div>
+    <div class="meta">
+      <span class="pill">v1.0.0 · 2026-12-28</span>
+      <span class="pill violet">独立版 native loop · HTTP/JSON loopback</span>
+      <span class="repo">核心：<b>galaxy_plugin/src/maintenance.cpp</b> · <b>hub_chat.cpp</b> · <b>agent_runtime.cpp</b></span>
+    </div>
+  </header>
+
+  <div class="root" id="root">
+    <h2>维护层 <span style="color:#8B9BB4;font-weight:500;font-size:12px">Layered Mind</span> <small>ENVIRONMENT / MAINTENANCE LAYER</small></h2>
+    <p>主 AI 只给「<b>doing</b>」自然语言 → 维护层翻译为工具序列并校验连续性 → 执行世界/手机/时间 → 观测回灌；<b>不强迫、不代做、不伪造</b></p>
+    <div class="chips">
+      <span class="chip c">C++ Hub :18093</span>
+      <span class="chip v">28 工具 + 22 手机动作</span>
+      <span class="chip a">SQLite data/person.sqlite3</span>
+      <span class="chip">LLM planner ≤ 8 步</span>
+      <span class="chip c">take → look → reply → put</span>
+    </div>
+  </div>
+
+  <div class="columns">
+    <!-- COLUMN 1 -->
+    <div class="col" data-color="#38E8FF">
+      <section class="card cyan" id="card1" data-branch="1">
+        <div class="chead">
+          <span class="badge">①</span>
+          <div><h2>主调用链</h2><span class="sub">native loop · galaxy_standalone/orchestrator.py</span></div>
+          <span class="right">FLOW</span>
+        </div>
+        <div class="step"><span class="n">1</span><div class="tx"><b>POST</b> <span class="code">/api/turn/prepare</span> → <span class="code">system</span> + <span class="code">messages</span> + <span class="code">phone</span>（门控）+ <span class="code">environment</span>；写 prompt 事件</div></div>
+        <div class="step"><span class="n">2</span><div class="tx"><b>LLM 直连</b> <span class="code">/chat/completions</span>（无 tools · 生产 <span class="hl">opendesign::deepseek-v4-flash</span> · high）→ <span class="code">{想, 做, 说, 记忆, 引用}</span>；坏 JSON 降级纯文本</div></div>
+        <div class="step"><span class="n">3</span><div class="tx"><span class="code">doing</span> / <span class="code">memory_writes</span> 非空 → <b>POST</b> <span class="code">/api/turn</span> → 维护层执行 → <span class="code">{world_update, tools[], blocked, phone, environment, planner, trace}</span></div></div>
+        <div class="step"><span class="n">4</span><div class="tx"><b>观测回灌</b>：<span class="code">build_maintenance_observation</span>（纯数据 ≤1800 字）→ 追加 assistant 原始 JSON + user 观测 → 下一轮 LLM；<span class="down">≤ max_rounds=4 + 最终回复</span></div></div>
+        <div class="step"><span class="n">5</span><div class="tx"><b>POST</b> <span class="code">/api/turn/observe</span>（最终 speech）→ <span class="down">on_turn_end</span>：L1-L3 记录 · 日切受理 · agents tick · mind.apply_time</div></div>
+        <div class="foot"><span class="fdot"></span><span><b>边界：</b>blocked → 下一步强制收尾并输出场景说明；memory-only 轮直接收尾；维护层失败如实告知，不伪造完成；roleplay 全量回滚。</span></div>
+      </section>
+
+      <section class="card mint" id="card5" data-branch="5">
+        <div class="chead">
+          <span class="badge">⑤</span>
+          <div><h2>触发点</h2><span class="sub">谁在何时调用维护层 / hooks</span></div>
+          <span class="right">TRIGGERS</span>
+        </div>
+        <div class="line"><span class="b">▸</span><span><b>每回合：</b><span class="code">doing</span> 多轮 → <span class="code">/api/turn</span>；最终 → <span class="code">/api/turn/observe</span></span></div>
+        <div class="line"><span class="b">▸</span><span><span class="code">/api/chat</span>：旧 Web/适配器单轮（同样维护层 + hooks）</span></div>
+        <div class="line"><span class="b">▸</span><span><span class="code">/api/dsh/*</span>：旧 DSH 适配器（可选，非独立版路径）</span></div>
+        <div class="line"><span class="b">▸</span><span><span class="code">/api/maintenance/act</span>：人工/测试直调（<b>不进主 AI prompt</b>；世界页已无强制动作按钮）</span></div>
+        <div class="line"><span class="b">▸</span><span><span class="code">/api/maintenance/tick</span>：<span class="code">runtime.tick</span> + <span class="code">l4.observe</span> + <span class="code">mind.apply_time</span></span></div>
+        <div class="line"><span class="b">▸</span><span><span class="code">/api/maintenance/time</span>：时间校正 → env + mind + tiers.sync_day + tick + L4</span></div>
+        <div class="line"><span class="b">▸</span><span><b>外部入站</b>：QQ/手机 → PhoneRuntime <span class="code">/qq/onebot</span> → <span class="code">phone_messages</span>；<b>未拿手机仅排队</b></span></div>
+      </section>
+    </div>
+
+    <!-- COLUMN 2 -->
+    <div class="col" data-color="#A78BFA">
+      <section class="card violet" id="card2" data-branch="2">
+        <div class="chead">
+          <span class="badge">②</span>
+          <div><h2>维护层内部</h2><span class="sub">maintenance_execute_locked · 解锁 Hub 互斥做网络 I/O</span></div>
+          <span class="right">CORE</span>
+        </div>
+        <div class="group">
+          <div class="gh"><i></i>规划 planner <span>doing → 线性工具序列</span></div>
+          <div class="line"><span class="b">▸</span><span><b>LLM planner</b>：<span class="code">ModelBridge.call_agent("planner")</span>；system=28 工具目录 + 22 手机白名单；输出 <span class="code">[{tool, params}]</span>，≤ 8 步</span></div>
+          <div class="line"><span class="b">▸</span><span><b>规则 planner</b>：未配置 / 调用失败 / 非 JSON / 角色扮演 → 关键词回退，<b>不丢 doing</b></span></div>
+          <div class="line"><span class="b">▸</span><span><b>连续性硬检</b>：<span class="code">sleep</span> 前置（在家 · 换鞋 · 洗脸 · 刷牙 · 关门 · 到卧室）→ 否则 <span class="code">blocked</span>，零状态变更</span></div>
+        </div>
+        <div class="group">
+          <div class="gh"><i></i>执行工具循环 <span>顺序；失败即停，后续标「未执行」</span></div>
+          <div class="line"><span class="b">▸</span><span><b>世界/环境工具 25</b>：<span class="code">look · move · shoes · door · wash · brush · eat · cook · clean · read · rest · get_up · sleep · take/use/put_phone · take/put_item · register_prop · send_message</span></span></div>
+          <div class="line"><span class="b">▸</span><span><b>仅直调 3</b>：<span class="code">advance_time · sync_weather · set_clock</span>（planner 不可调度）</span></div>
+          <div class="line"><span class="b">▸</span><span><b>手机动作 22</b>：<span class="code">home/open_app/back/popup_dismiss</span> + <span class="code">qq.*4</span> + <span class="code">bili.*8</span> + <span class="code">browser.*6</span> → <span class="code">POST :18094/act</span>（解开 Hub 锁）</span></div>
+          <div class="line"><span class="b">▸</span><span><b>时间成本</b>：<span class="code">tool_minutes → clock_advance</span>（look 2 · use_phone 5 · walk 15 · eat 20 · rest 30）</span></div>
+          <div class="line"><span class="b">▸</span><span><b>副作用</b>：<span class="code">env_agent / env_props / env_kv / phone / daylog</span>；世界动作 → <span class="code">execute_action_locked</span></span></div>
+        </div>
+        <div class="group">
+          <div class="gh"><i></i>睡眠待机 <span>sleep → standby_sleep_locked</span></div>
+          <div class="line"><span class="b">▸</span><span><b>窗口</b>：19:00–07:00 待机到 07:00（15min tick）；白天 = 2h nap（不评估夜间事件）</span></div>
+          <div class="line"><span class="b">▸</span><span><b>唤醒概率</b>：雷 <span class="code">×0.8</span>（需 weather=thunder）；手机未读 <span class="code">0.3×0.6 → ≤0.95</span>；失眠 <span class="code">0.12 + 作息/小睡/深夜手机修正（≤0.9）</span></span></div>
+          <div class="line"><span class="b">▸</span><span><b>结果</b>：早醒留床（thunder / phone / insomnia）· 自然醒 07:00 下床；写 <span class="code">clock / sleep / today / events</span></span></div>
+        </div>
+        <div class="group">
+          <div class="gh"><i></i>回传 / 归一 <span>maintenance_result → /api/turn</span></div>
+          <div class="line"><span class="b">▸</span><span><b>world_update</b>（工具观察拼接）+ <b>scene_description</b>（当前环境摘要）→ 写 <span class="code">maintenance_result</span> 事件</span></div>
+          <div class="line"><span class="b">▸</span><span><b>tools[]</b> 归一 <span class="code">{tool, ok, observation, params}</span>；手机 → <span class="code">phone.&lt;action&gt;</span>；<span class="code">blocked</span> → 场景说明覆盖 speech</span></div>
+          <div class="line"><span class="b">▸</span><span><b>phone</b> = <span class="code">phone_prompt_locked</span>（门控视图）；<b>environment</b> = <span class="code">surroundings</span>（同一门控）</span></div>
+        </div>
+        <div class="foot"><span class="fdot"></span><span><b>角色扮演：</b>快照 env(agent/props/env_kv/phone) → 模拟执行 → 全量回滚，真实世界零变更。</span></div>
+      </section>
+
+      <section class="card pink" id="card3" data-branch="3">
+        <div class="chead">
+          <span class="badge">③</span>
+          <div><h2>横向子系统</h2><span class="sub">回合 / 日切 / 时间 / 记忆 周边</span></div>
+          <span class="right">SUBSYSTEMS</span>
+        </div>
+        <div class="line"><span class="b">▸</span><span><b>ContextTiers</b>：L1 窗口（8 轮 / 2400 字）→ 出窗写 L2 一句话 → 首 cue 归 L3（当天）；<span class="code">sync_day</span> 冻结 staging</span></div>
+        <div class="line"><span class="b">▸</span><span><b>日切</b>：冻结 → <span class="code">mm_kb_ingest_jobs</span> → KB agent（search_similar → upsert → 关系）+ L4 curator（跨日证据 → 候选）</span></div>
+        <div class="line"><span class="b">▸</span><span><b>AgentRuntime 10</b>：manager · context_curator · kb_ingestion · l4_curator · mind_curator · reviewer×3 · executor_archivist · planner</span></div>
+        <div class="line"><span class="b">▸</span><span><b>tick</b>：tiers → board → jobs → experience；<b>on_turn_end</b> → context_curator + tick（autorun）</span></div>
+        <div class="line"><span class="b">▸</span><span><b>L4 灵魂核心</b>：硬门槛（证据/幅度/冷却/频率）→ 3 评审全票 + Manager → apply / 观察期；人工写直效、审计、可回滚</span></div>
+        <div class="line"><span class="b">▸</span><span><b>MindEngine</b>：<span class="code">apply_time</span> → 衰减/恢复 + 小时审查（规则 + 可选 mind_curator LLM）→ 状态 / 标签 / 表达 / 视界</span></div>
+        <div class="line"><span class="b">▸</span><span><b>KB / 记忆</b>：cue + 关系 + 向量混合；<span class="code">core_boost</span> 先验；<span class="code">memory_writes</span> 落库（敏感 / roleplay 过滤）</span></div>
+      </section>
+    </div>
+
+    <!-- COLUMN 3 -->
+    <div class="col" data-color="#FBBF24">
+      <section class="card amber" id="card4" data-branch="4">
+        <div class="chead">
+          <span class="badge">④</span>
+          <div><h2>数据 / 传输 / 存储</h2><span class="sub">进程拓扑 · 协议 · SQLite / 事件</span></div>
+          <span class="right">DATA</span>
+        </div>
+        <div class="line"><span class="b">▸</span><span><b>进程</b>：Gateway <span class="code">:18096</span> → Hub <span class="code">:18093</span>(C++) → PhoneRuntime <span class="code">:18094</span>(Py) → QQBridge <span class="code">:18095</span>(Py)；LLM 外网 HTTPS</span></div>
+        <div class="line"><span class="b">▸</span><span><b>传输</b>：本机 <b>HTTP/1.1 + JSON</b>（loopback）；<span class="code">/gateway/*</span> 同源反代；SSE 仅 <span class="code">/api/standalone/chat</span>；UI 轮询 4 / 5 / 8s</span></div>
+        <div class="line"><span class="b">▸</span><span><b>存储</b>：SQLite 单库 <span class="code">data/person.sqlite3</span>（events / actions / outbox / threads / memory …）</span></div>
+        <div class="line" style="padding-left:13px"><span class="b" style="color:#8B9BB4">·</span><span><b>上下文</b> <span class="code">mm_l1_turns · mm_l2_summaries · mm_l3_items · mm_day_settlements · mm_kb_ingest_jobs</span></span></div>
+        <div class="line" style="padding-left:13px"><span class="b" style="color:#8B9BB4">·</span><span><b>灵魂/KB</b> <span class="code">mm_knowledge_cards · mm_l4_core · mm_l4_versions · mm_core_change_requests · mm_core_approval_audit</span></span></div>
+        <div class="line" style="padding-left:13px"><span class="b" style="color:#8B9BB4">·</span><span><b>运行态</b> <span class="code">mm_agent_runs/tasks/board/experience · mm_mind_* · env_agent/props/kv · world_objects/observations · phone_messages · user_profiles</span></span></div>
+        <div class="line"><span class="b">▸</span><span><b>事件流</b>：<span class="code">mind_thought · maintenance_result · world_action · phone_message_* · kb_ingest_done · l4_core_changed · mind_hourly_reviewed · agent_*</span></span></div>
+        <div class="line"><span class="b">▸</span><span><b>手机门控</b>：<span class="code">take → deliver → phone_prompt_locked</span>；PhoneRuntime 回调 <span class="code">/api/phone</span> 校验 held + <span class="code">/api/phone/state</span> 同步</span></div>
+      </section>
+
+      <section class="card coral" id="card6" data-branch="6">
+        <div class="chead">
+          <span class="badge">⑥</span>
+          <div><h2>硬边界</h2><span class="sub">2026-12-28 收紧后的不变量</span></div>
+          <span class="right">INVARIANTS</span>
+        </div>
+        <div class="line"><span class="b">▸</span><span><b>主 AI 无工具</b>：只能给 <span class="code">doing</span>，不能直接执行；维护层翻译 / 校验 / 拦截</span></div>
+        <div class="line"><span class="b">▸</span><span><b>未拿手机</b>：<span class="code">phone / recent_changes / 世界观察 / /api/chat.phone</span> 全部<b>无内容、无计数</b></span></div>
+        <div class="line"><span class="b">▸</span><span><b><span class="code">take</span> 唯一送达</b>；<span class="code">look / reply</span> 需 held；<span class="code">put</span> 后重新隐藏 / 拒绝；观察者手机 UI <b>只读</b>、无强制动作按钮</span></div>
+        <div class="line"><span class="b">▸</span><span><b>blocked</b>：不改世界（返回场景 + missing）；失败如实返回；planner 失败回退规则；不丢 doing</span></div>
+        <div class="line"><span class="b">▸</span><span><b>roleplay</b>：全量回滚；敏感 / roleplay 内容不进真实记忆；动作只由主 AI 自己的维护层驱动</span></div>
+        <div class="line"><span class="b">▸</span><span><b>当前默认</b>：<span class="code">MAINT_AGENTS · AGENT_AUTORUN · CORE_AUTO_APPROVAL · MIND_STATE · CONTEXT_TIERS · KB_HYBRID = 1</span></span></div>
+        <div class="foot"><span class="fdot"></span><span><b>面板：</b>世界页无「环顾四周 / 拿起手机 / 放回书桌」；手机在桌上=锁定屏；持有后只读观察。</span></div>
+      </section>
+    </div>
+  </div>
+
+  <div class="legendbar">
+    <span class="lg"><span class="sw" style="--c:#38E8FF"></span>调用链</span>
+    <span class="lg"><span class="sw" style="--c:#A78BFA"></span>执行核</span>
+    <span class="lg"><span class="sw" style="--c:#F472B6"></span>子系统</span>
+    <span class="lg"><span class="sw" style="--c:#FBBF24"></span>数据 / 传输</span>
+    <span class="lg"><span class="sw" style="--c:#34D399"></span>触发</span>
+    <span class="lg"><span class="sw" style="--c:#FB7185"></span>硬边界</span>
+    <span class="sep">｜</span>
+    <span>读图：① 主调用链 → ② 维护层内部 → ③ 横向子系统 → ④ 数据/传输/存储 → ⑤ 触发点 → ⑥ 硬边界</span>
+    <span class="sep">｜</span>
+    <span>来源：galaxy_plugin/src/maintenance.cpp · hub_chat.cpp · prompt.cpp · agent_runtime.cpp · l4_core.cpp · mind.cpp</span>
+  </div>
+
+  <svg id="wires" xmlns="http://www.w3.org/2000/svg"></svg>
+</div>
+
+<script>
+(function(){
+  // deterministic stars
+  const stars = document.getElementById('stars');
+  let s = 20261228;
+  const rnd = () => { s = (s * 1664525 + 1013904223) >>> 0; return s / 4294967296; };
+  for (let i = 0; i < 150; i++) {
+    const el = document.createElement('i');
+    const x = rnd() * 1600, y = rnd() * 1500;
+    const r = rnd() < 0.84 ? 0.7 + rnd() * 0.8 : 1.4 + rnd() * 1.1;
+    el.style.cssText = `left:${x.toFixed(1)}px;top:${y.toFixed(1)}px;width:${r.toFixed(1)}px;height:${r.toFixed(1)}px;opacity:${(0.14 + rnd() * 0.5).toFixed(2)};`;
+    stars.appendChild(el);
+  }
+
+  function drawWires(){
+    const canvas = document.getElementById('canvas');
+    const svg = document.getElementById('wires');
+    const root = document.getElementById('root').getBoundingClientRect();
+    const cb = canvas.getBoundingClientRect();
+    svg.setAttribute('viewBox', `0 0 ${canvas.clientWidth} ${canvas.clientHeight}`);
+    svg.style.height = canvas.clientHeight + 'px';
+    svg.innerHTML = '';
+    const ns = 'http://www.w3.org/2000/svg';
+    const branchColors = {
+      '1': '#38E8FF', '2': '#A78BFA', '3': '#F472B6', '4': '#FBBF24', '5': '#34D399', '6': '#FB7185'
+    };
+    const rootX = root.left - cb.left + root.width / 2;
+    const rootY = root.bottom - cb.top - 1;
+    const rectOf = id => { const el = document.getElementById(id); return el ? el.getBoundingClientRect() : null; };
+    const addDot = (x, y, color, r) => {
+      const dot = document.createElementNS(ns, 'circle');
+      dot.setAttribute('cx', x); dot.setAttribute('cy', y); dot.setAttribute('r', r || 2.6);
+      dot.setAttribute('fill', color); dot.setAttribute('opacity', '0.92');
+      dot.style.color = color; svg.appendChild(dot);
+    };
+    // root → first card of each column (3 main branches)
+    [['card1','#38E8FF'], ['card2','#A78BFA'], ['card4','#FBBF24']].forEach(([id, color]) => {
+      const r = rectOf(id); if (!r) return;
+      const tx = r.left - cb.left + r.width / 2, ty = r.top - cb.top - 1;
+      const midY = (rootY + ty) / 2;
+      const path = document.createElementNS(ns, 'path');
+      path.setAttribute('d', `M ${rootX} ${rootY} C ${rootX} ${midY}, ${tx} ${midY}, ${tx} ${ty}`);
+      path.setAttribute('stroke', color); path.setAttribute('stroke-width', '1.5'); path.setAttribute('opacity', '0.7');
+      path.style.color = color; svg.appendChild(path);
+      addDot(tx, ty, color);
+    });
+    addDot(rootX, rootY, '#BFEFFF', 3.2);
+    // vertical intra-column links: top card bottom → lower card top (dashed)
+    [['card1','card5','#38E8FF'], ['card2','card3','#A78BFA'], ['card4','card6','#FBBF24']].forEach(([aId, bId, color]) => {
+      const a = rectOf(aId), b = rectOf(bId); if (!a || !b) return;
+      const x = a.left - cb.left + a.width / 2;
+      const y1 = a.bottom - cb.top, y2 = b.top - cb.top - 1;
+      const g = document.createElementNS(ns, 'path');
+      g.setAttribute('d', `M ${x} ${y1} L ${x} ${y2}`);
+      g.setAttribute('stroke', color); g.setAttribute('stroke-width', '1.3'); g.setAttribute('stroke-dasharray', '2 4');
+      g.setAttribute('opacity', '0.5'); g.style.color = color; svg.appendChild(g);
+      addDot(x, y1, color, 2.2); addDot(x, y2, color, 2.2);
+    });
+  }
+  if (document.fonts && document.fonts.ready) {
+    document.fonts.ready.then(() => setTimeout(drawWires, 60));
+  } else {
+    setTimeout(drawWires, 300);
+  }
+  window.addEventListener('load', () => setTimeout(drawWires, 120));
+})();
+</script>
+</body>
+</html>

@@ -42,6 +42,9 @@ NEW_ALLOW = {
     "tests/test_ui_improvements_backend.py",
     "galaxy_plugin/src/user_directory.cpp",
     "galaxy_standalone/ui_host.py",
+    "docs/maintenance-layer-mindmap.html",
+    "docs/maintenance-layer-mindmap.png",
+    "docs/maintenance-layer-mindmap.jpg",
 }
 # Directories whose new local files are auto-included (still filtered by EXCLUDE_*).
 NEW_DIRS = ("galaxy_ui/", "galaxy_standalone/", "galaxy_plugin/src/", "galaxy_plugin/scripts/", "galaxy_plugin/phone_runtime/", "dist/")
