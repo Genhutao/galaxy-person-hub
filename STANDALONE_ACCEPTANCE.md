@@ -131,3 +131,41 @@ python -m galaxy_qq_bridge --home <QQ_HOME> status | ensure [--download-only] | 
 5. Flutter Web CanvasKit 语义树按需生成，E2E 以 API 状态 + DOM 输入值 + 截图 + 关键语义文本共同判定。
 6. 星图按 20–50 节点验证；数百节点虚拟化/聚类压测未做；移动端触控布局未重点验证（1280–1920 桌面与窄窗逻辑已验证）。
 7. 生产库当前仅主用户，丰富演示截图来自隔离栈种子数据（`galaxy_ui/docs/screenshots/`）；生产接入 QQ 消息或手动建档后呈现完整效果。
+
+---
+
+## 9. 阶段追加：6 项 UI 体验改进（2026-12-28 下午）
+
+按用户逐条反馈完成并上线：①去掉 QQ 桥接页冗余安全约束文字；②「安装包就绪」下展示可展开安装包列表并逐包安装；③放宽 L4 核心自我字数并新增「写入初始身份」；④修正世界时钟；⑤模型页新增「一键设置全部 + 思考强度」；⑥Provider 编辑去掉安全声明、支持直接填写/覆盖 API Key（可写不可读）与扫描模型。
+
+### 9.1 改动内容
+
+| 项 | 实现 |
+|---|---|
+| ① QQ 安全文字精简 | `qq_view.dart` 删除顶部「仅管理独立桥接程序…」横幅及脚注、整张「桥接安全约束（native_facts）」卡、「安全待命只发送…」「安装仅在 QQ 未运行时执行…」等长文案；运行中提示改为紧凑一行 `QQ 运行中 · N 个进程` + PID 列表（N 实时来自 QQ 进程检测）。`qq_inject_dialog.dart` 保留三步门禁（选/输 PID → 勾选专用 QQ → 逐字 `INJECT`）与所有 key，仅压缩说明文案。安全行为未变：不自动注入/关闭/结束 QQ。 |
+| ② 安装包列表 + 点击安装 | QQ 桥新增 `GET /qq/installers`（只列 `downloads` 下合规 `*.exe`：版本/大小/来源/时间/sha256/Authenticode 缓存/当前就绪/最近已安装；sha 懒计算并缓存；不运行 PowerShell、不暴露目录外文件、不返回 token）与 `POST /qq/install` 的 `installer_id`/`path` 选择分支（校验路径在 downloads 内且非符号链接/大小/扩展名；QQ 运行中 → `pending_install` 不调用校验/安装器；Authenticode 失败拒绝；成功安装所选 exe 并记录 `installer_id/used_cached`；无选择时保持旧 `ensure_qq` 路径）。UI 在「安装包就绪」下展示可折叠 `安装包列表（N）`，行内含版本/文件名/大小/来源/SHA/tags（当前就绪、Authenticode 通过/未校验、最近已安装）与逐行「安装」按钮；QQ 运行时禁用并提示；待安装/成功/错误 Toast，成功后刷新状态与列表。 |
+| ③ L4 初始身份 | `core_self` 四个键（identity/values/boundaries/narrative）内容上限 200 → **1000 字符**（`l4_core.cpp` 校验/硬门禁/`core_view.limits`；`prompt.cpp` 本就全量注入且测试验证长文不被截断）；`persona.cpp` core 强制转换同步放宽（identity 1000、values/boundaries 40 项×1000）以免镜像丢失。新增 `POST /api/maintenance/core/initial-identity`：先全量校验（类型/非空/≤1000/安全与敏感扫描）再单事务写入，任一失败 400 且零改动；成功时批量创建/更新四键（`manual_admin`，版本 +1）、同事务同步 persona core、写 `manual_override` 审计/事件/账本与可回滚快照（回滚恢复 L4 行 + persona core）。UI：L4 头部「写入初始身份」按钮 + 初始快照提示条 + 引导弹窗（预填现有值、字符计数 1000、价值/边界逐行、理由、未修改禁用提交、批量保存后刷新）；手动编辑弹窗上限同步 1000；长文卡片 7 行折叠 + 「展开全文（N 字）」。 |
+| ④ 世界时钟 | 根因：`envtime` 首次种子后时钟冻结，只有动作推进。改为 `source=system` 时 `now_ms = real_now + offset_ms`（读时实时计算，动作/推进累加 offset，sleep/set_ms 调整 offset），`set` 固定为 `manual`，`sync_real` 归零 offset 回 `system`；`GALAXY_CLOCK_START` 仍为 `config` 确定性模式（动作推进存储时间）；旧冻结 `system` 行首次读取自动迁移（`offset_ms = now_ms - init_ms`）。`/api/environment.time` 实时返回；UI 世界页展示 `实时时间 / 手动设定 / 配置起始` 徽标 + 时区，并新增「同步现实时间」按钮（`POST /api/maintenance/time {sync_real:true}`）。 |
+| ⑤ 一键设置全部 | 模型页角色路由矩阵 header 新增「一键设置全部」按钮与弹窗：统一选择 `provider::model`（与路由下拉同一选项集）+ 思考强度（默认/low/medium/high）+ 范围（全部：主模型 + 10 代理 / 仅未指定代理），实时预览，单次 `POST /api/model-assignments` 写入（全部范围提交 main + 显式 10 agent 映射，含 `mode:"model"` 与 effort；仅未指定只提交空模型 agent 且不动 main），成功 Toast + 重载使 `已分配 10/10`、Hero 与脏标记刷新；错误内联并保留选择。`GET /api/model-assignments` 新增 `explicit_agents`；修复通配符 `agents:{"*":…}` 带 `model` 时显式标记未覆盖全部 10 agent 的后端问题。 |
+| ⑥ Provider 直接 Key + 扫描 | 后端：`env_kv model_provider_keys` 独立保存字面量 Key（不写入 `model_providers` 目录 JSON、不入日志、任何 API 不回显）；`POST /api/model-providers` 接受 `api_key`（非空保存/覆盖，空保持，`clear_api_key` 清除，与 `api_key_env` 兼容；部分更新保留缺失字段；`replace` 保留仍存在 provider 的 Key）；`GET` 返回 `api_key_source`（stored/env/none）与 `api_key_masked`（`••••••••`+末 4 位）；`resolve_route` 优先已存 Key 再回退 env；`/api/maintenance/reset-runtime` 保留 Key 存储；新增 `POST /api/model-providers/discover`（15s 超时请求 `GET {base_url}/models`；支持 `provider_id` 或临时 `base_url`/`api_key` 覆盖，覆盖值仅本次探测、不持久化不回显；错误消息脱敏；成功返回去重保序模型列表）。UI：Provider 编辑弹窗移除安全约束声明与 `api_key_env` 输入（旧 env 作为隐藏兼容字段原样回传、不显示），新增明文不可见的 API Key 输入（密码态 + 眼睛切换，永不预填）、已配置脱敏 chip/说明、「清除已保存密钥」确认、「扫描模型」按钮（加载态/失败内联错误/成功后合并去重并保留 reasoning 元数据）、保存后清空 Key 输入并用响应刷新脱敏状态；Provider 卡片显示脱敏状态；模型页不再出现环境变量说明。 |
+| 额外修复 | `AppShell` 页面 `AnimatedSwitcher` 默认 `Stack` 居中导致短页面（如空态「记忆分层」）顶部出现约 115px 空白 → 显式 `layoutBuilder` 顶部对齐；`installQqInstaller` 客户端超时放宽至 300s；E2E 隔离栈新增独立 QQ Bridge（18195，伪安装包，独立 `qq-home`，不触达生产 18095）。 |
+
+### 9.2 验收结果（最终，均实际运行）
+
+- **Flutter**：`dart analyze lib test` → **0 error / 0 warning**（21 条 info）；`flutter test` → **56 passed**（新增 models 相关 45 + QQ 页面 3；原有 8 项保留）。
+- **Playwright 浏览器 E2E**（Edge，1600×1000，隔离 Hub 18193 + 隔离 QQ Bridge 18195 + 网关 18196，最终 Web 构建）：
+  - `e2e_playwright.py`（用户管理主流程）→ **22/22 checks**；
+  - `e2e_improvements.py`（本轮 6 项）→ **50/50 checks**，0 控制台/页面错误。覆盖：L4 写入初始身份（824 字身份 + 425 字叙事、价值/边界、824 字折叠展开、persona core 同步、审计请求）；世界时钟实时 → API 固定 2026-01-02 08:30 → UI 手动设定 → 点击同步现实时间恢复实时与今日日期；Provider 编辑（无安全/env 文案、直接输入新 Key、扫描用新 Key 探测 mock 4 模型并合并、保存后尾号 9876 且明文不出现、无覆盖 discover 使用新 Key）、一键设置全部（GUI 选模型+high → API main + 10 agents 全 high、显式全 true、页面 10/10）；QQ 页面（安全文案全部消失、安装包列表 2 个、运行中提示、逐包按钮禁用、网关直调缓存包安装返回 `pending_install` 不写安装状态、非法 id 拒绝）。截图 `galaxy_ui/artifacts/e2e_imp_*.png`；精选入 `galaxy_ui/docs/screenshots/13..19_*.jpg`。
+- **Galaxy pytest 全量**（29 文件 = 原 28 + `tests/test_ui_improvements_backend.py`）：**347 passed, 1 skipped**（6m21s；skipped 为默认关闭的 standalone 真实 Hub 集成测试）。其中新增/修改：`test_ui_improvements_backend.py` 8 项全过；`test_qq_bridge.py` 57 passed（+13）；`test_standalone_core.py` 6 passed（更新 provider 直写 Key 契约）；`test_l4_core_auto_approval.py` 更新 1000 字边界后全过；其余回归（phone_runtime、galaxy_plugin、layered_mind、time_weather_standby、memory_kb_hybrid、l4_gate、phone_gate、model_assignments 等）不变。
+- **C++**：`galaxy_person.exe --selftest` → **ALL PASSED**；DSH 适配器 mock `node --test tests/test_dsh_plugin.mjs` → **51 passed**。
+- **构建**：Web release 重建成功；Windows x64 release 重建成功，启动验证窗口标题 `Galaxy Person Hub`、`Responding=True`；桌面分发包重建。
+- **生产**：四服务重启并健康；`/ui/` 与同源 `/gateway/*` 正常；生产 `/api/environment.time` 由旧的 `2026-12-28 00:21` 迁移为实时本地时间（`source=system`，旧冻结行无需改库自动迁移）；生产 L4/模型/QQ 页面只读巡检 0 错误；未写入任何测试数据/未改动生产初始身份与模型路由/未动个人 QQ。
+
+### 9.3 如实未实测 / 边界（本轮）
+
+1. **真实 QQ 安装包点击安装**：本机个人 QQ 运行中（9–11 进程），按安全设计缓存包安装一律 `pending_install` 且不执行安装器；E2E 在隔离 QQ Bridge（伪安装包）验证列表/禁用/pending/无安装状态；安装成功、Authenticode 失败、路径穿越、缺失等分支由新增 13 项离线 pytest 与 3 项 Widget 测试覆盖。未对真实 QQ 执行安装。
+2. **模型扫描**：E2E 使用本地临时 mock（`127.0.0.1:18199/v1/models`）验证鉴权头与合并；未向外部真实 Provider 探测（避免消耗/网络不确定性）。真实 provider 若 `/models` 非标准或不支持，界面会显示脱敏错误并保留原清单。
+3. **Provider 明文 Key**：按要求直接保存在 Hub 本机 `env_kv`（`model_provider_keys`，可写不可读、仅脱敏回显），不再依赖环境变量；这意味着同机同用户可读 Hub SQLite 文件者理论上可取得密钥（与旧 `api_key_env` 环境变量同级风险）；备份/分享数据库时请留意。生产现有 `opendesign` 仍走 `api_key_env`（`api_key_source=env`），未在 E2E 中改写生产 Key。
+4. **世界时钟**：`source=system` 时每次读取用真实墙上时钟 + offset，手动 `set` 后固定（`manual`）直到点击「同步现实时间」；`GALAXY_CLOCK_START` 的确定性回放行为保持不变（selftest 覆盖）。
+5. **浏览器 E2E 点击方式**：弹窗主操作按钮（`GradientButton`）无 Flutter 语义节点，E2E 由对话框「取消」按钮相对位置点击，并以 Hub API 结果、DOM 输入值与截图交叉验证（50/50 通过）；真实用户鼠标点击路径相同位置。
+6. **QQ 进程数动态变化**：个人 QQ 会周期性增减进程（观察 9–11 个），页面/断言按实时数量显示，不写死 9。

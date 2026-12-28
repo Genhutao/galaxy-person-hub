@@ -774,6 +774,10 @@ int run_server(Config cfg) {
         require_admin(req, "core change request");
         send_json(res, 200, hub.core_request(parse_body(req)));
     });
+    POST("/api/maintenance/core/initial-identity", [&hub, &require_admin](const httplib::Request& req, httplib::Response& res) {
+        require_admin(req, "manual initial identity write");
+        send_json(res, 200, hub.core_initial_identity(parse_body(req)));
+    });
     POST("/api/maintenance/core/manual", [&hub, &require_admin](const httplib::Request& req, httplib::Response& res) {
         require_admin(req, "manual core correction");
         send_json(res, 200, hub.core_manual(parse_body(req)));
@@ -824,14 +828,18 @@ int run_server(Config cfg) {
         }
         send_json(res, 200, hub.set_model_bridge_config(parse_body(req)));
     });
-    // Standalone/direct provider catalog: base_url + api_key_env only; literal
-    // API keys are never stored in the Hub DB or returned by these endpoints.
+    // Standalone/direct provider catalog: base_url + write-only api_key and/or
+    // legacy api_key_env. Keys are stored separately, masked on GET, never echoed.
     GET("/api/model-providers", [&hub](const httplib::Request&, httplib::Response& res) {
         send_json(res, 200, hub.model_providers());
     });
     POST("/api/model-providers", [&hub, &require_admin](const httplib::Request& req, httplib::Response& res) {
         require_admin(req, "model provider catalog update");
         send_json(res, 200, hub.set_model_providers(parse_body(req)));
+    });
+    POST("/api/model-providers/discover", [&hub, &require_admin](const httplib::Request& req, httplib::Response& res) {
+        require_admin(req, "model provider model discovery");
+        send_json(res, 200, hub.discover_provider_models(parse_body(req)));
     });
     GET("/api/models", [&hub](const httplib::Request&, httplib::Response& res) {
         send_json(res, 200, hub.models_catalog());

@@ -178,12 +178,22 @@ def test_model_providers_catalog_env_keys_and_validation(factory, provider):
     srv = factory(name="sa_providers", env=_env(GALAXY_PROVIDER_MOCK_KEY="sk-test-env-only"))
     c = srv.client
 
-    # Admin gate + literal-key refusal + basic validation.
+    # Admin gate + basic validation. Literal keys are now accepted (write-only):
+    # stored separately from the catalog, masked on read and never echoed.
     r = c.post_response("/api/model-providers", {"providers": {"x": {"base_url": provider.base_url}}})
     assert r.status == 403 and r.json.get("code") == "admin_required", r.json
+    literal = "sk-should-not-be-echoed-1234"
     r = c.admin_post_response("/api/model-providers", {"providers": {
-        "x": {"base_url": provider.base_url, "api_key": "sk-should-not-store", "api_key_env": "X_KEY"}}})
-    assert r.status == 400 and r.json.get("code") == "api_key_not_stored", r.json
+        "x": {"base_url": provider.base_url, "api_key": literal, "api_key_env": "X_KEY"}}})
+    assert r.status == 200 and r.json.get("ok") is True, r.json
+    xp = [p for p in r.json["providers"] if p["id"] == "x"][0]
+    assert xp["api_key_source"] == "stored" and xp["api_key_configured"] is True
+    assert xp["api_key_masked"].endswith("1234") and literal not in json.dumps(r.json)
+    assert "api_key" not in xp
+    r = c.admin_post_response("/api/model-providers", {"providers": {"x": {"api_key": "bad\nkey"}}})
+    assert r.status == 400 and r.json.get("code") == "invalid_api_key", r.json
+    # Clear the literal-key provider before the env-key configuration below.
+    c.admin_post("/api/model-providers", {"replace": True, "providers": {}})
     r = c.admin_post_response("/api/model-providers", {"providers": {
         "x": {"base_url": "ftp://bad", "api_key_env": "X_KEY"}}})
     assert r.status == 400 and r.json.get("code") == "invalid_base_url", r.json

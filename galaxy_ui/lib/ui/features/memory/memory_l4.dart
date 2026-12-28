@@ -88,6 +88,17 @@ class L4CoreTab extends StatelessWidget {
     }
   }
 
+  Future<void> _openInitialIdentity(BuildContext context) async {
+    final saved = await showDialog<bool>(
+      context: context,
+      barrierColor: Colors.black.withValues(alpha: 0.62),
+      builder: (_) => _InitialIdentityDialog(core: core),
+    );
+    if (saved == true) {
+      await onChanged();
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final coreSelf = _rowsFor(core, 'core_self');
@@ -97,6 +108,10 @@ class L4CoreTab extends StatelessWidget {
     final limits = asMap(core['limits']);
     final enabled = asBool(core['enabled'], true);
     final version = asInt(core['version'], 1);
+    final identityRow = coreSelf.where((r) => asStr(r['key']) == 'identity').toList();
+    final isInitialSnapshot = identityRow.isNotEmpty &&
+        (asStr(identityRow.first['source']) == 'initial_snapshot' ||
+            asStr(identityRow.first['content']) == 'Galaxy v0.1');
     String lim(String key, List<Map<String, dynamic>> rows) {
       final l = asInt(limits[key], 0);
       return l > 0 ? '${rows.length} / $l' : '${rows.length}';
@@ -116,14 +131,28 @@ class L4CoreTab extends StatelessWidget {
                 subtitle: '人格核心 / 所爱 / 重要的人 / 核心驱动 · 知识卡永不进入 L4',
                 icon: Icons.diamond_rounded,
                 accent: GColors.pink,
-                trailing: GradientButton(
-                  key: const Key('l4_manual_add'),
-                  label: '手动写入',
-                  icon: Icons.edit_note_rounded,
-                  primary: true,
-                  accent: GColors.pink,
-                  compact: true,
-                  onPressed: () => _openManual(context),
+                trailing: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    GradientButton(
+                      key: const Key('l4_initial_identity_btn'),
+                      label: '写入初始身份',
+                      icon: Icons.auto_awesome_rounded,
+                      accent: GColors.violet,
+                      compact: true,
+                      onPressed: () => _openInitialIdentity(context),
+                    ),
+                    const SizedBox(width: 8),
+                    GradientButton(
+                      key: const Key('l4_manual_add'),
+                      label: '手动写入',
+                      icon: Icons.edit_note_rounded,
+                      primary: true,
+                      accent: GColors.pink,
+                      compact: true,
+                      onPressed: () => _openManual(context),
+                    ),
+                  ],
                 ),
               ),
               const SizedBox(height: 12),
@@ -184,15 +213,49 @@ class L4CoreTab extends StatelessWidget {
             ],
           ),
         ),
+        if (isInitialSnapshot) ...[
+          const SizedBox(height: 14),
+          Container(
+            key: const Key('l4_initial_identity_banner'),
+            padding: const EdgeInsets.fromLTRB(14, 11, 12, 11),
+            decoration: BoxDecoration(
+              color: GColors.violet.withValues(alpha: 0.08),
+              borderRadius: BorderRadius.circular(14),
+              border: Border.all(color: GColors.violet.withValues(alpha: 0.3)),
+            ),
+            child: Row(
+              children: [
+                const Icon(Icons.auto_awesome_rounded, size: 16, color: GColors.violet),
+                const SizedBox(width: 9),
+                const Expanded(
+                  child: Text(
+                    '当前人格核心仍是初始快照。用「写入初始身份」一次设置 身份 / 价值 / 边界 / 叙事，每项最长 1000 字，写入后立即生效并同步到人格与心智。',
+                    style: TextStyle(fontSize: 12, color: GColors.textSoft, height: 1.5),
+                  ),
+                ),
+                const SizedBox(width: 10),
+                GradientButton(
+                  key: const Key('l4_initial_identity_banner_btn'),
+                  label: '写入初始身份',
+                  icon: Icons.edit_rounded,
+                  primary: true,
+                  accent: GColors.violet,
+                  compact: true,
+                  onPressed: () => _openInitialIdentity(context),
+                ),
+              ],
+            ),
+          ),
+        ],
         const SizedBox(height: 14),
         _CoreSectionPanel(
           section: 'core_self',
           title: '核心自我',
-          subtitle: '身份、价值与边界 · 灵魂的稳定内核',
+          subtitle: '身份、价值与边界 · 灵魂的稳定内核（每项最长 1000 字）',
           rows: coreSelf,
           limit: asInt(limits['core_self'], 0),
           emptyTitle: '核心自我为空',
-          emptyHint: 'L4 初始快照尚未写入；可通过手动写入补充身份、价值或边界。',
+          emptyHint: 'L4 初始快照尚未写入；可用「写入初始身份」一次设置身份、价值、边界与叙事。',
           onAdd: () => _openManual(context, section: 'core_self'),
         ),
         const SizedBox(height: 14),
@@ -335,14 +398,23 @@ class _CoreSectionPanel extends StatelessWidget {
   }
 }
 
-class _CoreRowCard extends StatelessWidget {
+class _CoreRowCard extends StatefulWidget {
   final Map<String, dynamic> row;
   final String section;
 
   const _CoreRowCard({required this.row, required this.section});
 
   @override
+  State<_CoreRowCard> createState() => _CoreRowCardState();
+}
+
+class _CoreRowCardState extends State<_CoreRowCard> {
+  bool _expanded = false;
+
+  @override
   Widget build(BuildContext context) {
+    final row = widget.row;
+    final section = widget.section;
     final accent = _sectionColor(section);
     final title = asStr(row['title']);
     final key = asStr(row['key']);
@@ -358,6 +430,10 @@ class _CoreRowCard extends StatelessWidget {
     final version = asInt(row['version'], 1);
     final updatedAt = row['updated_at'] ?? row['created_at'];
     final id = asStr(row['id']);
+    // Long core_self entries (up to 1000 chars) are clamped with an explicit
+    // expand toggle so the L4 page stays scannable.
+    final longContent = content.length > 220 || '\n'.allMatches(content).length >= 5;
+    final clamp = longContent && !_expanded;
 
     return Container(
       padding: const EdgeInsets.all(12),
@@ -428,7 +504,41 @@ class _CoreRowCard extends StatelessWidget {
               color: GColors.textSoft,
               height: 1.55,
             ),
+            maxLines: clamp ? 7 : null,
+            overflow: clamp ? TextOverflow.ellipsis : null,
           ),
+          if (longContent) ...[
+            const SizedBox(height: 4),
+            InkWell(
+              key: Key('l4_row_expand_${key.isEmpty ? 'item' : key}'),
+              borderRadius: BorderRadius.circular(6),
+              onTap: () => setState(() => _expanded = !_expanded),
+              child: Padding(
+                padding: const EdgeInsets.symmetric(vertical: 3, horizontal: 2),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Icon(
+                      _expanded
+                          ? Icons.keyboard_arrow_up_rounded
+                          : Icons.keyboard_arrow_down_rounded,
+                      size: 15,
+                      color: accent,
+                    ),
+                    const SizedBox(width: 3),
+                    Text(
+                      _expanded ? '收起' : '展开全文（${content.length} 字）',
+                      style: TextStyle(
+                        fontSize: 11,
+                        fontWeight: FontWeight.w600,
+                        color: accent,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ],
           if (why.isNotEmpty) ...[
             const SizedBox(height: 7),
             Row(
@@ -936,6 +1046,377 @@ class _SnapshotBox extends StatelessWidget {
   }
 }
 
+/// Guided batch write for the four core_self entries (initial identity).
+///
+/// Each entry can hold up to 1000 chars; submitting calls
+/// `POST /api/maintenance/core/initial-identity` which validates everything
+/// atomically, syncs persona core (identity/values/boundaries), writes an audit
+/// record and a rollback-able version snapshot.
+class _InitialIdentityDialog extends StatefulWidget {
+  final Map<String, dynamic> core;
+
+  const _InitialIdentityDialog({required this.core});
+
+  @override
+  State<_InitialIdentityDialog> createState() => _InitialIdentityDialogState();
+}
+
+class _InitialIdentityDialogState extends State<_InitialIdentityDialog> {
+  static const int _maxChars = 1000;
+
+  final _identityCtrl = TextEditingController();
+  final _valuesCtrl = TextEditingController();
+  final _boundariesCtrl = TextEditingController();
+  final _narrativeCtrl = TextEditingController();
+  final _whyCtrl = TextEditingController();
+  bool _saving = false;
+  String? _error;
+  String _initialIdentity = '';
+  String _initialValues = '';
+  String _initialBoundaries = '';
+  String _initialNarrative = '';
+
+  @override
+  void initState() {
+    super.initState();
+    final coreSelf = _rowsFor(widget.core, 'core_self');
+    String contentOf(String key) {
+      for (final r in coreSelf) {
+        if (asStr(r['key']) == key) return asStr(r['content']);
+      }
+      return '';
+    }
+    String itemsToLines(String content) =>
+        content.replaceAll('；', '\n').replaceAll(';', '\n');
+    _identityCtrl.text = contentOf('identity');
+    _valuesCtrl.text = itemsToLines(contentOf('values'));
+    _boundariesCtrl.text = itemsToLines(contentOf('boundaries'));
+    _narrativeCtrl.text = contentOf('narrative');
+    _initialIdentity = _identityCtrl.text.trim();
+    _initialValues = _normItems(_valuesCtrl.text);
+    _initialBoundaries = _normItems(_boundariesCtrl.text);
+    _initialNarrative = _narrativeCtrl.text.trim();
+    for (final c in [_identityCtrl, _valuesCtrl, _boundariesCtrl, _narrativeCtrl]) {
+      c.addListener(_onChanged);
+    }
+  }
+
+  @override
+  void dispose() {
+    _identityCtrl.removeListener(_onChanged);
+    _valuesCtrl.removeListener(_onChanged);
+    _boundariesCtrl.removeListener(_onChanged);
+    _narrativeCtrl.removeListener(_onChanged);
+    _identityCtrl.dispose();
+    _valuesCtrl.dispose();
+    _boundariesCtrl.dispose();
+    _narrativeCtrl.dispose();
+    _whyCtrl.dispose();
+    super.dispose();
+  }
+
+  void _onChanged() {
+    if (mounted) setState(() {});
+  }
+
+  String _normItems(String raw) => parseCsv(raw).join('；');
+
+  String get _identity => _identityCtrl.text.trim();
+  String get _narrative => _narrativeCtrl.text.trim();
+  List<String> get _values => parseCsv(_valuesCtrl.text);
+  List<String> get _boundaries => parseCsv(_boundariesCtrl.text);
+
+  bool get _dirty =>
+      _identity != _initialIdentity ||
+      _normItems(_valuesCtrl.text) != _initialValues ||
+      _normItems(_boundariesCtrl.text) != _initialBoundaries ||
+      _narrative != _initialNarrative;
+
+  String? get _validationError {
+    if (!_dirty) return null;
+    final vals = _values.join('；');
+    final bnds = _boundaries.join('；');
+    if (_identity.length > _maxChars) return '身份超过 $_maxChars 字';
+    if (_narrative.length > _maxChars) return '叙事超过 $_maxChars 字';
+    if (vals.length > _maxChars) return '价值清单超过 $_maxChars 字';
+    if (bnds.length > _maxChars) return '边界清单超过 $_maxChars 字';
+    if (_identity.isEmpty &&
+        _narrative.isEmpty &&
+        _values.isEmpty &&
+        _boundaries.isEmpty) {
+      return '至少填写身份 / 价值 / 边界 / 叙事中的一项';
+    }
+    return null;
+  }
+
+  bool get _canSubmit =>
+      !_saving && _dirty && _validationError == null;
+
+  Future<void> _submit() async {
+    if (!_canSubmit) return;
+    final app = AppScope.of(context, listen: false);
+    final body = <String, dynamic>{
+      if (_identity.isNotEmpty) 'identity': _identity,
+      if (_values.isNotEmpty) 'values': _values,
+      if (_boundaries.isNotEmpty) 'boundaries': _boundaries,
+      if (_narrative.isNotEmpty) 'narrative': _narrative,
+      'why': _whyCtrl.text.trim().isEmpty
+          ? '首次写入初始身份'
+          : _whyCtrl.text.trim(),
+    };
+    setState(() {
+      _saving = true;
+      _error = null;
+    });
+    try {
+      final res = await app.repo.saveCoreInitialIdentity(body);
+      if (!mounted) return;
+      if (!asBool(res['ok'], false)) {
+        final msg = asStr(res['error'], '服务端拒绝了本次写入');
+        setState(() {
+          _saving = false;
+          _error = msg;
+        });
+        app.toast('初始身份写入失败：$msg', kind: ToastKind.error);
+        return;
+      }
+      final ver = asInt(res['version'], 0);
+      final updated = asStringList(res['updated']);
+      app.toast(
+        '初始身份已写入：${updated.isEmpty ? '核心自我' : updated.join(' / ')}${ver > 0 ? ' · v$ver' : ''}',
+        kind: ToastKind.success,
+      );
+      if (mounted) Navigator.of(context).pop(true);
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _saving = false;
+        _error = _friendly(e);
+      });
+      app.toast('初始身份写入失败：${_friendly(e)}', kind: ToastKind.error);
+    }
+  }
+
+  String _friendly(Object e) {
+    final text = e.toString().replaceFirst('Exception: ', '');
+    return text.isEmpty ? '未知错误' : text;
+  }
+
+  Widget _counter(BuildContext context, {required int currentLength, required bool isFocused, int? maxLength}) {
+    final max = maxLength ?? _maxChars;
+    return Padding(
+      padding: const EdgeInsets.only(top: 4),
+      child: Text(
+        '$currentLength / $max 字',
+        style: TextStyle(
+          fontSize: 10.5,
+          color: currentLength >= max ? GColors.coral : GColors.muted,
+        ),
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final err = _validationError ?? _error;
+    return KeyedSubtree(
+      key: const Key('l4_initial_identity_dialog'),
+      child: GalaxyDialog(
+        title: '写入初始身份',
+        subtitle: 'L4 核心自我 · 一次设置 身份 / 价值 / 边界 / 叙事，每项最长 $_maxChars 字',
+        icon: Icons.auto_awesome_rounded,
+        accent: GColors.violet,
+        width: 760,
+        actions: [
+          TextButton(
+            key: const Key('l4_initial_cancel'),
+            onPressed: _saving ? null : () => Navigator.of(context).pop(false),
+            style: TextButton.styleFrom(foregroundColor: GColors.textSoft),
+            child: const Text('取消'),
+          ),
+          GradientButton(
+            key: const Key('l4_initial_submit'),
+            label: _saving ? '写入中…' : '保存初始身份',
+            icon: _saving ? null : Icons.save_rounded,
+            primary: true,
+            accent: GColors.violet,
+            onPressed: _canSubmit ? _submit : null,
+          ),
+        ],
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Container(
+              padding: const EdgeInsets.fromLTRB(12, 10, 12, 10),
+              decoration: BoxDecoration(
+                color: GColors.violet.withValues(alpha: 0.08),
+                borderRadius: BorderRadius.circular(12),
+                border: Border.all(color: GColors.violet.withValues(alpha: 0.28)),
+              ),
+              child: const Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Padding(
+                    padding: EdgeInsets.only(top: 1),
+                    child: Icon(Icons.info_outline_rounded, size: 14, color: GColors.violet),
+                  ),
+                  SizedBox(width: 7),
+                  Expanded(
+                    child: Text(
+                      '这里设置的是主 AI 的自我核心（不是用户档案，也不是知识库）。保存后立即生效、同步到「人格与心智」的 core 字段、写入变更审计并可回滚；留空的一项将保持原值。',
+                      style: TextStyle(fontSize: 11.6, color: GColors.textSoft, height: 1.5),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(height: 14),
+            LabeledField(
+              label: '身份 · identity',
+              hint: '“我是谁”的核心定位；最多 $_maxChars 字',
+              child: TextField(
+                key: const Key('l4_initial_identity'),
+                controller: _identityCtrl,
+                enabled: !_saving,
+                maxLength: _maxChars,
+                maxLines: 4,
+                minLines: 2,
+                buildCounter: _counter,
+                style: const TextStyle(color: GColors.text, fontSize: 13, height: 1.5),
+                decoration: const InputDecoration(
+                  hintText: '例如：我是 Galaxy，一个以真诚、谨慎与温度为底色的长期陪伴型星核人格。',
+                  counterText: '',
+                ),
+              ),
+            ),
+            const SizedBox(height: 12),
+            Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Expanded(
+                  child: LabeledField(
+                    label: '价值清单 · values',
+                    hint: '每行一项，或逗号分隔；合计 ≤$_maxChars 字',
+                    child: TextField(
+                      key: const Key('l4_initial_values'),
+                      controller: _valuesCtrl,
+                      enabled: !_saving,
+                      maxLines: 5,
+                      minLines: 3,
+                      style: const TextStyle(color: GColors.text, fontSize: 13, height: 1.6),
+                      decoration: const InputDecoration(
+                        hintText: '真诚\n谨慎\n有温度\n先核验\n尊重用户边界',
+                      ),
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: LabeledField(
+                    label: '边界清单 · boundaries',
+                    hint: '每行一项，或逗号分隔；合计 ≤$_maxChars 字',
+                    child: TextField(
+                      key: const Key('l4_initial_boundaries'),
+                      controller: _boundariesCtrl,
+                      enabled: !_saving,
+                      maxLines: 5,
+                      minLines: 3,
+                      style: const TextStyle(color: GColors.text, fontSize: 13, height: 1.6),
+                      decoration: const InputDecoration(
+                        hintText: '不冒充他人\n不替用户做未授权的外部动作\n不虚构执行或记忆',
+                      ),
+                    ),
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 5),
+            Text(
+              '价值：${_values.length} 项 · ${_values.join('；').length} 字  |  边界：${_boundaries.length} 项 · ${_boundaries.join('；').length} 字',
+              style: TextStyle(
+                fontSize: 10.5,
+                color: (_values.join('；').length > _maxChars ||
+                        _boundaries.join('；').length > _maxChars)
+                    ? GColors.coral
+                    : GColors.muted,
+              ),
+            ),
+            const SizedBox(height: 12),
+            LabeledField(
+              label: '我是谁 / 我最在乎什么 · narrative',
+              hint: '常驻注入人格核心的短叙事；最多 $_maxChars 字',
+              child: TextField(
+                key: const Key('l4_initial_narrative'),
+                controller: _narrativeCtrl,
+                enabled: !_saving,
+                maxLength: _maxChars,
+                maxLines: 6,
+                minLines: 3,
+                buildCounter: _counter,
+                style: const TextStyle(color: GColors.text, fontSize: 13, height: 1.5),
+                decoration: const InputDecoration(
+                  hintText: '用一段话写清楚：我是谁、我最在乎什么、我如何对待他人与边界。',
+                  counterText: '',
+                ),
+              ),
+            ),
+            const SizedBox(height: 12),
+            LabeledField(
+              label: '理由 why（写入条目并记入审计）',
+              hint: '可选，≤200 字符',
+              child: TextField(
+                key: const Key('l4_initial_why'),
+                controller: _whyCtrl,
+                enabled: !_saving,
+                maxLines: 2,
+                maxLength: 200,
+                style: const TextStyle(color: GColors.text, fontSize: 13),
+                decoration: const InputDecoration(
+                  hintText: '例如：首次写入初始身份，替换占位快照',
+                  counterText: '',
+                ),
+              ),
+            ),
+            if (err != null) ...[
+              const SizedBox(height: 10),
+              Container(
+                key: const Key('l4_initial_error'),
+                width: double.infinity,
+                padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 9),
+                decoration: BoxDecoration(
+                  color: GColors.coral.withValues(alpha: 0.10),
+                  borderRadius: BorderRadius.circular(10),
+                  border: Border.all(color: GColors.coral.withValues(alpha: 0.35)),
+                ),
+                child: Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    const Icon(Icons.error_outline_rounded, size: 15, color: GColors.coral),
+                    const SizedBox(width: 7),
+                    Expanded(
+                      child: Text(
+                        err,
+                        style: const TextStyle(fontSize: 12, color: GColors.coral, height: 1.45),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ],
+            const SizedBox(height: 8),
+            Text(
+              _dirty
+                  ? '保存将批量更新所填写的核心自我条目；写入后可在下方「变更审计」中查看快照并回滚。'
+                  : '修改任意一项后可保存；未修改时按钮保持禁用。',
+              style: const TextStyle(fontSize: 11, color: GColors.muted, height: 1.5),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
 class _ManualCoreDialog extends StatefulWidget {
   final Map<String, dynamic> core;
   final String initialSection;
@@ -1146,7 +1627,9 @@ class _ManualCoreDialogState extends State<_ManualCoreDialog> {
     final existing = _findExisting();
     final accent = _sectionColor(_section);
     final isCore = _section == 'core_self';
-    final maxLen = _section == 'core_self' ? 200 : 200;
+    // Core_self entries (identity / values / boundaries / narrative) allow up to
+    // 1000 chars each; other L4 sections stay at 200.
+    final maxLen = isCore ? 1000 : 200;
 
     return GalaxyDialog(
       title: existing != null ? '编辑 L4 条目' : '新增 L4 条目',
@@ -1326,8 +1809,8 @@ class _ManualCoreDialogState extends State<_ManualCoreDialog> {
             required: true,
             hint: isCore
                 ? ((_coreKey == 'values' || _coreKey == 'boundaries')
-                      ? '逗号或换行分隔多项；每项会合并入库'
-                      : '单段文本，≤200 字符')
+                      ? '逗号或换行分隔多项；总长 ≤1000 字符'
+                      : '单段文本，≤1000 字符')
                 : '≤200 字符',
             child: TextField(
               key: const Key('l4_manual_content'),
@@ -1338,12 +1821,31 @@ class _ManualCoreDialogState extends State<_ManualCoreDialog> {
                   ? 2
                   : 3,
               maxLength: maxLen,
+              buildCounter: (
+                context, {
+                required currentLength,
+                required isFocused,
+                required maxLength,
+              }) => Padding(
+                padding: const EdgeInsets.only(top: 4),
+                child: Text(
+                  isCore
+                      ? '$currentLength / $maxLength 字'
+                      : '$currentLength / $maxLength',
+                  style: TextStyle(
+                    fontSize: 10.5,
+                    color: currentLength >= (maxLength ?? 200)
+                        ? GColors.coral
+                        : GColors.muted,
+                  ),
+                ),
+              ),
               style: const TextStyle(color: GColors.text, fontSize: 13),
               decoration: InputDecoration(
                 hintText: isCore
                     ? ((_coreKey == 'values' || _coreKey == 'boundaries')
                           ? '例如：真诚，好奇，尊重边界'
-                          : '填写核心内容')
+                          : '填写核心内容（最多 1000 字，可写完整的身份/叙事）')
                     : '用一两句话写清楚这条内容',
                 counterText: '',
               ),
@@ -1463,7 +1965,9 @@ class _ManualCoreDialogState extends State<_ManualCoreDialog> {
           ],
           const SizedBox(height: 8),
           Text(
-            '更新已有条目时系统会校验改动幅度（文本增量 / 语义相似度 / 强度变化）；若被 amplitude_* 拒绝，请缩小改动或改用新增条目。',
+            isCore
+                ? '核心自我支持最长 1000 字，保存后立即生效、写入审计并可回滚，同时同步到人格与心智；需要一次设置身份 / 价值 / 边界 / 叙事时可用「写入初始身份」。'
+                : '更新已有条目时系统会校验改动幅度（文本增量 / 语义相似度 / 强度变化）；若被 amplitude_* 拒绝，请缩小改动或改用新增条目。',
             style: const TextStyle(
               fontSize: 11,
               color: GColors.muted,

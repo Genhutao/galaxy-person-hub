@@ -502,6 +502,34 @@ class _WorldViewState extends State<WorldView> {
     );
   }
 
+  Future<void> _syncWorldTime() async {
+    if (_busy != null) return;
+    final app = AppScope.of(context, listen: false);
+    setState(() => _busy = 'world:sync-time');
+    try {
+      final res = await app.repo.syncWorldTime();
+      if (!mounted) return;
+      if (asBool(res['ok'])) {
+        final now = asStr(asMap(res['time'])['now']);
+        await _load(silent: true);
+        if (!mounted) return;
+        app.toast(
+          '世界时间已同步到现实时间${now.isNotEmpty ? '：$now' : ''}',
+          kind: ToastKind.success,
+        );
+      } else {
+        app.toast(
+          '同步现实时间失败：${asStr(res['error'], '服务端未接受请求')}',
+          kind: ToastKind.error,
+        );
+      }
+    } catch (e) {
+      if (mounted) app.toast('同步现实时间失败：${_errText(e)}', kind: ToastKind.error);
+    } finally {
+      if (mounted) setState(() => _busy = null);
+    }
+  }
+
   // ------------------------------------------------------------------ hero
   Widget _buildHero() {
     final env = _env;
@@ -516,6 +544,13 @@ class _WorldViewState extends State<WorldView> {
     final loc = asStr(pos['location']);
     final timeBrief = asStr(time['brief'], asStr(time['now'], '—'));
     final period = asStr(time['period']);
+    final timeSource = asStr(time['source']);
+    final timeSourceLabel = timeSource == 'system'
+        ? '实时时间'
+        : (timeSource == 'manual'
+              ? '手动设定'
+              : (timeSource == 'config' ? '配置起始' : timeSource));
+    final timezone = asStr(time['timezone']);
     final summary = asStr(env['summary']);
     final held = _phoneHeld;
     final standbyOn = standby is Map && standby.isNotEmpty;
@@ -608,6 +643,22 @@ class _WorldViewState extends State<WorldView> {
           spacing: 7,
           runSpacing: 7,
           children: [
+            if (timeSource.isNotEmpty)
+              PillBadge(
+                timeSourceLabel,
+                icon: timeSource == 'system'
+                    ? Icons.access_time_filled_rounded
+                    : Icons.lock_clock_rounded,
+                color: timeSource == 'system' ? GColors.cyan : GColors.amber,
+                dense: true,
+              ),
+            if (timezone.isNotEmpty)
+              PillBadge(
+                timezone,
+                icon: Icons.public_rounded,
+                color: GColors.muted,
+                dense: true,
+              ),
             PillBadge(
               asBool(sleep['asleep'])
                   ? '睡眠中'
@@ -691,6 +742,15 @@ class _WorldViewState extends State<WorldView> {
       spacing: 8,
       runSpacing: 8,
       children: [
+        _SoftButton(
+          key: const Key('world_sync_time_btn'),
+          label: '同步现实时间',
+          icon: Icons.sync_rounded,
+          accent: GColors.cyan,
+          loading: _busy == 'world:sync-time',
+          onPressed: _busy == null ? _syncWorldTime : null,
+          tooltip: 'POST /api/maintenance/time · sync_real=true：让世界时间跟随本机现实时间（清除手动/推进偏移）',
+        ),
         _SoftButton(
           key: const Key('world_weather_refresh'),
           label: '刷新天气',

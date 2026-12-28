@@ -160,13 +160,15 @@ json PersonaStore::coerce_value(const std::string& group, const std::string& fie
             if (!value.is_string() || trim(value.get<std::string>()).empty()) {
                 throw std::invalid_argument("core.identity must be a non-empty string");
             }
-            return utf8_truncate(trim(value.get<std::string>()), 80);
+            // L4 core_self.identity can be up to 1000 chars (initial identity);
+            // keep the persona core mirror in sync without cutting it at 80.
+            return utf8_truncate(trim(value.get<std::string>()), 1000);
         }
         if (field == "values" || field == "boundaries") {
             if (!value.is_string() && !value.is_array()) {
                 throw std::invalid_argument("core." + field + " must be a list of strings");
             }
-            auto items = to_string_list(value, 24, 80);
+            auto items = to_string_list(value, 40, 1000);
             return json(items);
         }
         throw std::invalid_argument("unknown core field: " + field);

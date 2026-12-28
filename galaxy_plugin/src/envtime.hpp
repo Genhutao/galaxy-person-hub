@@ -53,6 +53,8 @@ int64_t real_now_ms();
 int64_t clock_now_ms(Database& db, const Config& cfg);
 void clock_set_ms(Database& db, const Config& cfg, int64_t ms);
 int64_t clock_advance_minutes(Database& db, const Config& cfg, int minutes);
+// Snap the system-sourced clock back to the live wall clock (offset reset to 0).
+void clock_sync_real(Database& db, const Config& cfg);
 json clock_info(Database& db, const Config& cfg);
 // Set from "YYYY-MM-DD HH:MM" (local). Returns false on bad input.
 bool clock_set(Database& db, const Config& cfg, const std::string& datetime);

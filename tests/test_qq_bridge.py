@@ -1996,6 +1996,531 @@ def test_source_static_safety_boundaries() -> None:
     assert "TerminateProcess" in wp
 
 
+# ---------------------------------------------------------------- QQ: cached installer list / install
+
+
+def _write_download_state(home: Path, state: Dict[str, Any]) -> None:
+    p = home / "state" / "qq_download.json"
+    p.parent.mkdir(parents=True, exist_ok=True)
+    p.write_text(json.dumps(state, ensure_ascii=False, indent=2), encoding="utf-8")
+
+
+def test_list_installers_empty_missing_dir_and_no_network(tmp_path: Path) -> None:
+    home = make_home(tmp_path)
+    fake = FakeQQEnv(tmp_path, version="9.9.20", running_pids=[])
+    mgr = qq_manager_for(home, make_cfg(home, qq_min_bytes=16), fake)
+    # Missing downloads dir -> empty list; no pcConfig/network call is needed for this.
+    res = mgr.list_installers()
+    assert res["ok"] is True and res["installers"] == []
+    assert res["downloads_dir"] == str(home / "downloads")
+    assert res["current_installer_id"] == ""
+    assert res["installed_version"] == "9.9.20"
+    assert res["running"] is False and res["qq_pids"] == []
+    assert res["latest_version"] == ""
+    # Explicit latest input is surfaced without any network access.
+    res2 = mgr.list_installers(latest={"ok": True, "version": "9.9.38"})
+    assert res2["latest_version"] == "9.9.38" and res2["installers"] == []
+    # Existing empty downloads dir behaves the same.
+    (home / "downloads").mkdir()
+    assert mgr.list_installers(latest={"ok": True, "version": "9.9.38"})["installers"] == []
+
+
+def test_list_installers_sorted_metadata_current_and_sha_caching(tmp_path: Path) -> None:
+    home = make_home(tmp_path)
+    downloads = home / "downloads"
+    downloads.mkdir()
+    old_payload = b"MZ-OLD-MIRROR-" + b"a" * 160
+    new_payload = b"MZ-NEW-OFFICIAL-" + b"b" * 160
+    old = write_fake_pe(downloads / "QQ_9.9.33_260813_x64_01.exe", old_payload)
+    new = write_fake_pe(downloads / "QQ_9.9.38_win-x64.exe", new_payload)
+    os.utime(old, (1000, 1000))
+    os.utime(new, (2000, 2000))
+    # Noise that must never be listed: non-exe, nested exe, spaces, non-regular .exe, symlink.
+    (downloads / "notes.txt").write_text("not an installer", encoding="utf-8")
+    write_fake_pe(downloads / "nested" / "QQ_9.9.38_nested.exe", b"MZ-nested" * 20)
+    write_fake_pe(downloads / "QQ 9.9.40 bad name.exe", b"MZ-bad-name" * 20)
+    (downloads / "dir.exe").mkdir()
+    outside = write_fake_pe(tmp_path / "outside.exe", b"MZ-outside" * 20)
+    symlink_created = False
+    try:
+        (downloads / "link.exe").symlink_to(outside)
+        symlink_created = True
+    except (OSError, NotImplementedError):
+        pass
+
+    # Current ready state = the *older* mirror file; state sha/auth/downloaded_at win.
+    _write_download_state(home, {
+        "ok": True, "filename": old.name, "file": old.name, "version": "9.9.33",
+        "selected_version": "9.9.33", "source": "mirror", "download_source": "mirror",
+        "bytes": len(old_payload), "sha256": "a" * 64, "downloaded_at": 1500,
+        "authenticode": {"ok": True, "verified": True, "status": "Valid", "subject": GOOD_SUBJECT},
+    })
+
+    sha_calls: List[str] = []
+    auth_calls: List[str] = []
+
+    def counting_sha(path: str) -> str:
+        sha_calls.append(str(path))
+        return hashlib.sha256(Path(path).read_bytes()).hexdigest()
+
+    def counting_auth(path: str) -> Dict[str, Any]:
+        auth_calls.append(str(path))
+        return valid_auth(path)
+
+    fake = FakeQQEnv(tmp_path, version="9.9.20", running_pids=[])
+    seen_version_paths: List[str] = []
+    orig_file_version = fake.file_version
+
+    def counted_file_version(path: str) -> Dict[str, Any]:
+        seen_version_paths.append(str(path))
+        return orig_file_version(path)
+
+    fake.file_version = counted_file_version  # type: ignore[method-assign]
+    mgr = qq_manager_for(home, make_cfg(home, qq_min_bytes=16), fake,
+                         auth=counting_auth, sha256_fn=counting_sha)
+    res = mgr.list_installers(latest={"ok": True, "version": "9.9.38"})
+    assert res["ok"] is True
+    ids = [r["id"] for r in res["installers"]]
+    # Newest first by file mtime (new mtime 2000 despite current state downloaded_at 1500).
+    assert ids == [new.name, old.name], ids
+    assert res["current_installer_id"] == old.name
+    assert res["installed_version"] == "9.9.20" and res["latest_version"] == "9.9.38"
+    assert res["running"] is False and res["qq_pids"] == []
+    by_id = {r["id"]: r for r in res["installers"]}
+
+    new_row = by_id[new.name]
+    assert new_row["filename"] == new.name and new_row["version"] == "9.9.38"
+    assert new_row["bytes"] == len(new_payload)
+    assert new_row["downloaded_at"] == 2000.0  # no state for this file -> file mtime
+    assert new_row["source"] == "official"
+    assert new_row["sha256"] == hashlib.sha256(new_payload).hexdigest()
+    assert new_row["auth_ok"] is None and new_row["auth_status"] == ""
+    assert new_row["current"] is False and new_row["reused"] is False and new_row["ready"] is True
+
+    old_row = by_id[old.name]
+    assert old_row["version"] == "9.9.33" and old_row["bytes"] == len(old_payload)
+    assert old_row["downloaded_at"] == 1500  # state value wins for current file
+    assert old_row["source"] == "github_mirror"
+    assert old_row["sha256"] == "a" * 64  # reused state sha; not re-hashed
+    assert old_row["auth_ok"] is True and old_row["auth_status"] == "Valid"
+    assert old_row["current"] is True and old_row["reused"] is False and old_row["ready"] is True
+
+    # Listing never runs PowerShell/Authenticode and never reads PE versions for named files.
+    assert auth_calls == []
+    assert all("downloads" not in p for p in seen_version_paths), seen_version_paths
+    # Only the non-current new file was hashed; second list is served from cache.
+    assert [Path(p).name for p in sha_calls] == [new.name]
+    res_again = mgr.list_installers(latest={"ok": True, "version": "9.9.38"})
+    assert [r["id"] for r in res_again["installers"]] == [new.name, old.name]
+    assert [Path(p).name for p in sha_calls] == [new.name]  # cache hit, no re-hash
+
+    # Changing content/mtime invalidates the (path, size, mtime) cache for that file only.
+    new_payload2 = b"MZ-NEWER-" + b"c" * 180
+    new.write_bytes(new_payload2)
+    os.utime(new, (3000, 3000))
+    res3 = mgr.list_installers(latest={"ok": True, "version": "9.9.38"})
+    by_id3 = {r["id"]: r for r in res3["installers"]}
+    assert by_id3[new.name]["sha256"] == hashlib.sha256(new_payload2).hexdigest()
+    assert by_id3[new.name]["bytes"] == len(new_payload2)
+    assert [Path(p).name for p in sha_calls] == [new.name, new.name]
+    assert by_id3[old.name]["sha256"] == "a" * 64
+    assert symlink_created is False or "link.exe" not in [r["id"] for r in res3["installers"]]
+
+
+def test_list_installers_version_fallbacks_and_cached_auth(tmp_path: Path) -> None:
+    home = make_home(tmp_path)
+    downloads = home / "downloads"
+    downloads.mkdir()
+    by_name = write_fake_pe(downloads / "QQ_9.9.35_win-x64.exe", b"MZ-NAME-" + b"a" * 80)
+    by_pe = write_fake_pe(downloads / "pe_only.exe", b"MZ-PE-" + b"b" * 80)
+    by_state = write_fake_pe(downloads / "custom_pkg.exe", b"MZ-STATE-" + b"c" * 80)
+    os.utime(by_name, (100, 100))
+    os.utime(by_pe, (200, 200))
+    os.utime(by_state, (300, 300))
+    _write_download_state(home, {
+        "ok": True, "filename": by_state.name, "version": "9.9.33", "source": "official",
+        "bytes": by_state.stat().st_size, "sha256": "c" * 64, "downloaded_at": 400,
+        "authenticode": {"ok": False, "verified": False, "status": "NotSigned", "error": "无签名"},
+    })
+    fake = FakeQQEnv(tmp_path, version="9.9.20", running_pids=[])
+    orig_file_version = fake.file_version
+
+    def custom_version(path: str) -> Dict[str, Any]:
+        p = str(path)
+        if p.endswith("pe_only.exe"):
+            return {"ok": True, "raw": "9.9.21.123", "version": "9.9.21", "source": "fake-pe"}
+        if p.endswith("QQ.exe"):
+            return orig_file_version(p)
+        return {"ok": False, "raw": "", "version": "", "error": "no version info"}
+
+    fake.file_version = custom_version  # type: ignore[method-assign]
+    mgr = qq_manager_for(home, make_cfg(home, qq_min_bytes=16), fake)
+    res = mgr.list_installers(latest={"ok": True, "version": "9.9.38"})
+    rows = {r["id"]: r for r in res["installers"]}
+    assert [r["id"] for r in res["installers"]] == [by_state.name, by_pe.name, by_name.name]
+    assert rows[by_name.name]["version"] == "9.9.35"  # filename pattern first
+    assert rows[by_pe.name]["version"] == "9.9.21"  # PE FileVersion fallback
+    assert rows[by_state.name]["version"] == "9.9.33"  # current state fallback
+    assert rows[by_state.name]["current"] is True
+    assert rows[by_state.name]["auth_ok"] is False
+    assert rows[by_state.name]["auth_status"] == "NotSigned"
+    assert rows[by_state.name]["sha256"] == "c" * 64
+    assert rows[by_pe.name]["auth_ok"] is None and rows[by_pe.name]["auth_status"] == ""
+    assert res["installed_version"] == "9.9.20"
+
+
+def test_list_installers_with_mock_pc_config_sets_latest(tmp_path: Path) -> None:
+    with run_mock_server() as ms:
+        ms.respond("/pcConfig.json", pc_config_payload(ms.base, version="9.9.39"))
+        home = make_home(tmp_path)
+        (home / "downloads").mkdir()
+        write_fake_pe(home / "downloads" / "QQ_9.9.33_win-x64.exe", b"MZ-OLD-" + b"x" * 120)
+        fake = FakeQQEnv(tmp_path, version="9.9.20", running_pids=[])
+        mgr = qq_manager_for(home, make_cfg(home, qq_min_bytes=16), fake,
+                             pc_config_urls=[ms.base + "/pcConfig.json"])
+        res = mgr.list_installers()
+        assert res["ok"] is True and res["latest_version"] == "9.9.39"
+        assert res["installed_version"] == "9.9.20"
+        assert [r["id"] for r in res["installers"]] == ["QQ_9.9.33_win-x64.exe"]
+
+
+def test_install_qq_by_installer_id_runs_selected_exe_and_remembers_auth(tmp_path: Path) -> None:
+    home = make_home(tmp_path)
+    downloads = home / "downloads"
+    downloads.mkdir()
+    target_payload = b"MZ-SELECTED-9.9.33-" + b"t" * 200
+    target = write_fake_pe(downloads / "QQ_9.9.33_260813_x64_01.exe", target_payload)
+    other = write_fake_pe(downloads / "QQ_9.9.38_win-x64.exe", b"MZ-OTHER-9.9.38-" + b"o" * 200)
+    os.utime(target, (1000, 1000))
+    os.utime(other, (2000, 2000))
+    fake = FakeQQEnv(tmp_path, version="9.9.20", running_pids=[])
+    fake.after_install_version = "9.9.33"
+    auth_calls: List[str] = []
+
+    def counting_auth(path: str) -> Dict[str, Any]:
+        auth_calls.append(str(path))
+        return valid_auth(path)
+
+    mgr = qq_manager_for(home, make_cfg(home, qq_min_bytes=16), fake, auth=counting_auth)
+    res = mgr.install_qq(installer_id=target.name)
+    assert res["ok"] is True and res["action"] == "installed"
+    assert res["installer_id"] == target.name and res["filename"] == target.name
+    assert res["used_cached"] is True
+    assert res["selected_version"] == "9.9.33" and res["installed_version"] == "9.9.33"
+    assert res["installed"] is True and res["install_exit_code"] == 0
+    assert res["authenticode"]["ok"] is True
+    assert res["pending_install"] is False
+    assert len(fake.installer_calls) == 1
+    assert Path(fake.installer_calls[0][0]) == target.resolve()
+    assert fake.installer_calls[0][1] == 900.0
+    assert [Path(p) for p in auth_calls] == [target.resolve()]
+    assert fake.terminate_calls == []
+
+    # _last_install / qq_install.json record the selected cached installer.
+    state = json.loads((home / "state" / "qq_install.json").read_text(encoding="utf-8"))
+    assert state["ok"] is True and state["installer_id"] == target.name
+    assert state["exe_filename"] == target.name and state["used_cached"] is True
+    assert state["detected_version"] == "9.9.33" and state["code"] == ""
+    assert mgr._last_install["installer_id"] == target.name
+    assert state.get("authenticode", {}).get("ok") is True
+
+    # Cached auth now surfaces in the list for the installed file (no new PowerShell run).
+    before = len(auth_calls)
+    listed = {r["id"]: r for r in mgr.list_installers(latest={"ok": True, "version": "9.9.38"})["installers"]}
+    assert listed[target.name]["auth_ok"] is True
+    assert listed[target.name]["auth_status"] == "Valid"
+    assert listed[other.name]["auth_ok"] is None
+    assert len(auth_calls) == before
+
+    # Explicit path selection also installs exactly that cached exe.
+    fake.installer_calls.clear()
+    fake.after_install_version = "9.9.38"
+    res2 = mgr.install_qq(path=str(other))
+    assert res2["ok"] is True and res2["installer_id"] == other.name and res2["used_cached"] is True
+    assert res2["selected_version"] == "9.9.38"
+    assert len(fake.installer_calls) == 1 and Path(fake.installer_calls[0][0]) == other.resolve()
+    # Relative path inside downloads_dir is accepted too.
+    fake.installer_calls.clear()
+    res3 = mgr.install_qq(path=other.name)
+    assert res3["ok"] is True and len(fake.installer_calls) == 1
+    assert Path(fake.installer_calls[0][0]) == other.resolve()
+
+
+def test_install_cached_with_qq_running_pending_without_runner_or_auth(tmp_path: Path) -> None:
+    home = make_home(tmp_path)
+    target = write_fake_pe(home / "downloads" / "QQ_9.9.33_260813_x64_01.exe", b"MZ-RUNNING-" + b"r" * 200)
+    fake = FakeQQEnv(tmp_path, version="9.9.20", running_pids=[9352, 14656])
+    auth_calls: List[str] = []
+
+    def counting_auth(path: str) -> Dict[str, Any]:
+        auth_calls.append(str(path))
+        return valid_auth(path)
+
+    mgr = qq_manager_for(home, make_cfg(home, qq_min_bytes=16), fake, auth=counting_auth)
+    res = mgr.install_qq(installer_id=target.name)
+    assert res["ok"] is False and res["code"] == "pending_install"
+    assert res["pending_install"] is True and res["reason"] == "qq_running"
+    assert res["action"] == "pending_install"
+    assert res["installer_id"] == target.name and res["used_cached"] is True
+    assert res["qq_running"] is True and res["qq_pids"] == [9352, 14656]
+    assert res["message"] and "请先退出 QQ" in res["message"]
+    assert fake.installer_calls == [] and auth_calls == []
+    assert fake.terminate_calls == []
+    # Even an explicit force_install must not install over a running QQ for a cached pick.
+    res_force = mgr.install_qq(installer_id=target.name, force_install=True)
+    assert res_force["ok"] is False and res_force["code"] == "pending_install"
+    assert fake.installer_calls == [] and auth_calls == []
+
+
+def test_install_cached_validation_rejects_invalid_traversal_and_missing(tmp_path: Path) -> None:
+    home = make_home(tmp_path)
+    downloads = home / "downloads"
+    downloads.mkdir()
+    target = write_fake_pe(downloads / "QQ_9.9.33_win-x64.exe", b"MZ-OK-" + b"t" * 200)
+    outside = write_fake_pe(tmp_path / "outside.exe", b"MZ-OUTSIDE-" + b"o" * 200)
+    write_fake_pe(downloads / "QQ 9.9.33 bad.exe", b"MZ-BADNAME-" + b"b" * 200)
+    (downloads / "notes.txt").write_text("not an exe", encoding="utf-8")
+    (downloads / "dir.exe").mkdir()
+    small = write_fake_pe(downloads / "QQ_9.9.10_small.exe", b"MZ")
+    other = write_fake_pe(downloads / "QQ_9.9.36_win-x64.exe", b"MZ-OTHER-" + b"x" * 200)
+    fake = FakeQQEnv(tmp_path, version="9.9.20", running_pids=[])
+    auth_calls: List[str] = []
+
+    def counting_auth(path: str) -> Dict[str, Any]:
+        auth_calls.append(str(path))
+        return valid_auth(path)
+
+    mgr = qq_manager_for(home, make_cfg(home, qq_min_bytes=16), fake, auth=counting_auth)
+
+    def assert_invalid(res: Dict[str, Any], label: str) -> None:
+        assert res["ok"] is False and res["code"] == "invalid_installer", f"{label}: {res}"
+        assert res.get("error"), label
+
+    def assert_missing(res: Dict[str, Any], label: str) -> None:
+        assert res["ok"] is False and res["code"] == "installer_not_found", f"{label}: {res}"
+        assert res.get("error"), label
+
+    # Invalid ids: traversal, separators, absolute paths, empty/non-string, non-exe/too small.
+    for bad_id, label in [
+        ("../outside.exe", "dotdot"),
+        ("..\\outside.exe", "backslash-dotdot"),
+        ("sub/QQ_9.9.33_win-x64.exe", "subpath"),
+        ("sub\\QQ_9.9.33_win-x64.exe", "backslash-subpath"),
+        (str(outside), "abs-outside"),
+        ("C:\\Windows\\System32\\QQ.exe", "abs-windows"),
+        ("", "empty"),
+        ("   ", "blank"),
+        (123, "non-str"),
+        ("QQ_9.9.33_win-x64.exe/../../outside.exe", "embedded-traversal"),
+        ("notes.txt", "non-exe"),
+        ("dir.exe", "directory"),
+        ("QQ 9.9.33 bad.exe", "bad-name"),
+        (small.name, "too-small"),
+    ]:
+        res = mgr.install_qq(installer_id=bad_id)
+        assert_invalid(res, f"id:{label}")
+
+    # Invalid paths: outside downloads, traversal, symlink, wrong type/suffix/size.
+    link_created = False
+    try:
+        (downloads / "link.exe").symlink_to(outside)
+        link_created = True
+    except (OSError, NotImplementedError):
+        pass
+    for bad_path, label in [
+        (str(outside), "abs-outside"),
+        ("../outside.exe", "relative-outside"),
+        (str(downloads / ".." / "outside.exe"), "dotdot-inside-prefix"),
+        (str(downloads / "sub" / ".." / ".." / "outside.exe"), "nested-dotdot"),
+        (str(downloads / "notes.txt"), "non-exe"),
+        (str(downloads / "dir.exe"), "directory"),
+        (str(small), "too-small"),
+        ("", "empty"),
+        (456, "non-str"),
+        (str(downloads), "downloads-dir-itself"),
+        (str(downloads / "missing_inside.exe"), "missing-inside"),
+    ]:
+        res = mgr.install_qq(path=bad_path)
+        if label == "missing-inside":
+            assert_missing(res, f"path:{label}")
+        else:
+            assert_invalid(res, f"path:{label}")
+    if link_created:
+        assert_invalid(mgr.install_qq(path=str(downloads / "link.exe")), "path:symlink")
+        assert_invalid(mgr.install_qq(installer_id="link.exe"), "id:symlink")
+
+    # Missing clean id -> installer_not_found.
+    assert_missing(mgr.install_qq(installer_id="QQ_9.9.99_missing.exe"), "missing-id")
+    assert_missing(mgr.install_qq(path=str(downloads / "QQ_9.9.99_missing.exe")), "missing-path")
+    # Both selection forms must agree.
+    assert_invalid(mgr.install_qq(installer_id=target.name, path=str(other)), "id-path-mismatch")
+
+    assert fake.installer_calls == [] and auth_calls == []
+    # Sanity: a valid id + matching path still installs the selected package.
+    fake.after_install_version = "9.9.33"
+    ok_res = mgr.install_qq(installer_id=target.name, path=str(target))
+    assert ok_res["ok"] is True and ok_res["installer_id"] == target.name
+    assert len(fake.installer_calls) == 1 and Path(fake.installer_calls[0][0]) == target.resolve()
+
+
+@pytest.mark.parametrize("auth", [invalid_auth, unavailable_auth])
+def test_install_cached_signature_gate_rejects_and_allow_unverified_is_explicit(tmp_path: Path, auth: Any) -> None:
+    home = make_home(tmp_path)
+    target = write_fake_pe(home / "downloads" / "QQ_9.9.33_260813_x64_01.exe", b"MZ-SIG-" + b"s" * 200)
+    fake = FakeQQEnv(tmp_path, version="9.9.20", running_pids=[])
+    fake.after_install_version = "9.9.33"
+    mgr = qq_manager_for(home, make_cfg(home, qq_min_bytes=16), fake, auth=auth)
+    res = mgr.install_qq(installer_id=target.name)
+    assert res["ok"] is False and res["code"] == "qq_signature_invalid"
+    assert res["action"] == "signature_rejected"
+    assert res["installer_id"] == target.name and res["used_cached"] is True
+    assert res["installer_id"] and "拒绝安装" in res["error"]
+    assert fake.installer_calls == []
+    assert res["authenticode"]["ok"] is False
+    # Cached invalid auth is exposed by the list (and never re-runs PowerShell).
+    listed = {r["id"]: r for r in mgr.list_installers(latest={"ok": True, "version": "9.9.38"})["installers"]}
+    assert listed[target.name]["auth_ok"] is False
+    assert listed[target.name]["ready"] is False
+
+    # Explicit allow_unverified_install=true preserves the existing opt-in escape hatch.
+    fake2 = FakeQQEnv(tmp_path, version="9.9.20", running_pids=[])
+    fake2.after_install_version = "9.9.33"
+    mgr2 = qq_manager_for(home, make_cfg(home, qq_min_bytes=16, allow_unverified_install=True), fake2, auth=auth)
+    res2 = mgr2.install_qq(installer_id=target.name)
+    assert res2["ok"] is True and res2["unverified_install"] is True
+    assert len(fake2.installer_calls) == 1
+
+
+def test_install_qq_without_selection_keeps_legacy_ensure_behavior(tmp_path: Path) -> None:
+    with run_mock_server() as ms:
+        ms.respond("/pcConfig.json", pc_config_payload(ms.base))
+        ms.respond("/official-x64.exe", b"MZ-FAKE-QQ-" * 200)
+        home = make_home(tmp_path)
+        fake = FakeQQEnv(tmp_path, version="9.9.20", running_pids=[])
+        fake.after_install_version = "9.9.38"
+        mgr = qq_manager_for(home, make_cfg(home, qq_min_bytes=16), fake,
+                             pc_config_urls=[ms.base + "/pcConfig.json"])
+        res = mgr.install_qq()
+        assert res["ok"] is True and res["action"] == "installed"
+        assert res["installed_version"] == "9.9.38"
+        assert (home / "downloads" / "QQ_9.9.38_win-x64.exe").is_file()
+        assert len(fake.installer_calls) == 1
+        assert not res.get("installer_id") and not res.get("used_cached")
+        # ensure_qq(installer_id=...) routes to the selected cached installer as well.
+        other = write_fake_pe(home / "downloads" / "QQ_9.9.40_win-x64.exe", b"MZ-OTHER-" + b"z" * 200)
+        fake.installer_calls.clear()
+        fake.after_install_version = "9.9.40"
+        routed = mgr.ensure_qq(installer_id=other.name)
+        assert routed["ok"] is True and routed["installer_id"] == other.name and routed["used_cached"] is True
+        assert len(fake.installer_calls) == 1 and Path(fake.installer_calls[0][0]) == other.resolve()
+
+
+def test_bridge_installers_route_with_stub_manager(tmp_path: Path) -> None:
+    service, qq, ner, qr, home, cfg = stub_service(tmp_path)
+    with serve_bridge(service) as (base, _port):
+        code, res, _ = api(base, "GET", "/qq/installers")
+        assert code == 200 and res["ok"] is True
+        assert res["installers"] == [] and res["current_installer_id"] == ""
+        assert res["installed_version"] == "9.9.33" and res["latest_version"] == "9.9.38"
+        assert res["running"] is False and res["qq_pids"] == []
+        assert res["downloads_dir"] == ""
+
+
+def test_bridge_installers_warms_latest_when_list_omits_it(tmp_path: Path) -> None:
+    service, qq, ner, qr, home, cfg = stub_service(tmp_path)
+    qq.list_installers = lambda: {  # type: ignore[attr-defined]
+        "ok": True, "downloads_dir": "", "running": False, "qq_pids": [],
+        "current_installer_id": "", "installed_version": "9.9.33",
+        "latest_version": "", "installers": [],
+    }
+    qq.latest = lambda force=False: {"ok": True, "version": "9.9.38"}  # type: ignore[attr-defined]
+    with serve_bridge(service) as (base, _port):
+        code, res, _ = api(base, "GET", "/qq/installers")
+        assert code == 200 and res["ok"] is True and res["latest_version"] == "9.9.38"
+        assert res["installers"] == []
+
+
+def test_bridge_installers_route_and_cached_install_http_flow(tmp_path: Path) -> None:
+    home = make_home(tmp_path)
+    downloads = home / "downloads"
+    downloads.mkdir()
+    payload = b"MZ-BRIDGE-CACHED-" + b"q" * 200
+    target = write_fake_pe(downloads / "QQ_9.9.33_260813_x64_01.exe", payload)
+    outside = write_fake_pe(tmp_path / "outside.exe", b"MZ-OUTSIDE-" + b"o" * 200)
+    _write_download_state(home, {
+        "ok": True, "filename": target.name, "version": "9.9.33", "source": "mirror",
+        "bytes": len(payload), "sha256": "d" * 64, "downloaded_at": 1700000000,
+        "authenticode": {"ok": True, "verified": True, "status": "Valid"},
+    })
+    fake = FakeQQEnv(tmp_path, version="9.9.20", running_pids=[])
+    fake.after_install_version = "9.9.33"
+    auth_calls: List[str] = []
+
+    def counting_auth(path: str) -> Dict[str, Any]:
+        auth_calls.append(str(path))
+        return valid_auth(path)
+
+    mgr = qq_manager_for(home, make_cfg(home, qq_min_bytes=16), fake, auth=counting_auth)
+    mgr._latest_cache = {"ok": True, "version": "9.9.38"}
+    mgr._latest_ts = time.time()
+    service = BridgeService(home, make_cfg(home, qq_min_bytes=16, qq_path=str(fake.path)),
+                            qq_manager=mgr, neronet_manager=StubNer(), win_qr_module=StubWinQR())
+    with serve_bridge(service) as (base, _port):
+        code, ins, _ = api(base, "GET", "/qq/installers")
+        assert code == 200 and ins["ok"] is True
+        assert ins["current_installer_id"] == target.name
+        assert ins["installed_version"] == "9.9.20" and ins["latest_version"] == "9.9.38"
+        assert ins["running"] is False and ins["qq_pids"] == []
+        assert len(ins["installers"]) == 1
+        row = ins["installers"][0]
+        assert row["id"] == target.name and row["filename"] == target.name
+        assert row["version"] == "9.9.33" and row["bytes"] == len(payload)
+        assert row["source"] == "github_mirror" and row["current"] is True
+        assert row["sha256"] == "d" * 64 and row["auth_ok"] is True
+        assert row["reused"] is False and row["ready"] is True
+        assert auth_calls == []  # state auth used; no PowerShell on list
+
+        # Install the selected cache entry through the HTTP route.
+        code, inst, _ = api(base, "POST", "/qq/install", {"installer_id": target.name, "update": True})
+        assert code == 200 and inst["ok"] is True and inst["action"] == "installed"
+        assert inst["installer_id"] == target.name and inst["used_cached"] is True
+        assert inst["installed_version"] == "9.9.33"
+        assert len(fake.installer_calls) == 1
+        assert Path(fake.installer_calls[0][0]) == target.resolve()
+        # Auth is re-verified on install (state was only a cached hint).
+        assert [Path(p) for p in auth_calls] == [target.resolve()]
+
+        # QQ running -> pending_install through HTTP, no runner call, no QQ kill.
+        fake.running_pids = [9352, 14656]
+        fake.installer_calls.clear()
+        before_auth = len(auth_calls)
+        code, pend, _ = api(base, "POST", "/qq/install", {"installer_id": target.name})
+        assert code == 200 and pend["ok"] is False and pend["code"] == "pending_install"
+        assert pend["pending_install"] is True and pend["installer_id"] == target.name
+        assert fake.installer_calls == [] and len(auth_calls) == before_auth
+        assert fake.terminate_calls == []
+
+        # Missing/traversal selections are rejected as JSON (HTTP 200 with ok:false).
+        fake.running_pids = []
+        code, missing, _ = api(base, "POST", "/qq/install", {"installer_id": "QQ_9.9.99_missing.exe"})
+        assert code == 200 and missing["ok"] is False and missing["code"] == "installer_not_found"
+        code, bad_id, _ = api(base, "POST", "/qq/install", {"installer_id": "../outside.exe"})
+        assert code == 200 and bad_id["ok"] is False and bad_id["code"] == "invalid_installer"
+        code, bad_path, _ = api(base, "POST", "/qq/install", {"path": str(outside)})
+        assert code == 200 and bad_path["ok"] is False and bad_path["code"] == "invalid_installer"
+        assert fake.installer_calls == []
+
+        # After the successful install, status.last_install + list auth reflect it.
+        code, st, _ = api(base, "GET", "/status")
+        assert code == 200 and st["qq"]["last_install"]["ok"] is True
+        assert st["qq"]["last_install"]["exe_filename"] == target.name
+        assert st["qq"]["last_install"]["installer_id"] == target.name
+        assert st["qq"]["last_install"]["used_cached"] is True
+        code, ins2, _ = api(base, "GET", "/qq/installers")
+        assert code == 200 and ins2["installers"][0]["auth_ok"] is True
+        assert ins2["installers"][0]["current"] is True
+
+
 # ---------------------------------------------------------------- Phone Runtime delegation
 
 

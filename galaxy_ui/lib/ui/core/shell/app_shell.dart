@@ -133,6 +133,16 @@ class _AppShellState extends State<AppShell> {
                           duration: const Duration(milliseconds: 420),
                           switchInCurve: Curves.easeOutCubic,
                           switchOutCurve: Curves.easeInCubic,
+                          // Default AnimatedSwitcher layout centers the child in a Stack;
+                          // short pages (e.g. an empty memory tiers tab) would then float
+                          // vertically centered with a large blank gap above. Top-align them.
+                          layoutBuilder: (currentChild, previousChildren) => Stack(
+                            alignment: Alignment.topLeft,
+                            children: <Widget>[
+                              ...previousChildren,
+                              if (currentChild != null) currentChild,
+                            ],
+                          ),
                           transitionBuilder: (child, animation) {
                             final fade = FadeTransition(opacity: animation, child: child);
                             final slide = SlideTransition(

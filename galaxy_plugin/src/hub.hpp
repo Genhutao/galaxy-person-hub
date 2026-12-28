@@ -192,6 +192,7 @@ public:
     json core_for_prompt();
     json core_request(const json& body);
     json core_manual(const json& body);
+    json core_initial_identity(const json& body);
     json core_rollback(const json& body);
     json core_observe();
     json core_requests(const std::string& status, int limit = 30);
@@ -214,9 +215,10 @@ public:
     json model_assignments();
     json set_model_assignments(const json& body);
     json set_model_bridge_config(const json& body);
-    // Standalone/direct provider catalog (base_url + api_key_env; no literal keys).
+    // Standalone/direct provider catalog (base_url + write-only api_key / api_key_env).
     json model_providers();
     json set_model_providers(const json& body);
+    json discover_provider_models(const json& body);
     json models_catalog();
     json reset_runtime_data(const json& body);
 

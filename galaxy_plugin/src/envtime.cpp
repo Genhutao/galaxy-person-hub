@@ -202,50 +202,102 @@ std::string local_datetime(int64_t epoch_ms, int offset_min) {
 
 namespace {
 
+bool system_clock(const json& st) { return jstr(st, "source", "system") == "system"; }
+
 json ensure_clock(Database& db, const Config& cfg) {
     auto st = kv_get(db, "clock");
-    if (st && st->is_object() && st->contains("now_ms")) return *st;
+    if (st && st->is_object() && st->contains("now_ms")) {
+        json cur = *st;
+        bool dirty = false;
+        if (!cur.contains("source") || !cur["source"].is_string()) {
+            cur["source"] = "system";
+            dirty = true;
+        }
+        if (system_clock(cur) && !cur.contains("offset_ms")) {
+            // Migrate pre-live-tracking state: preserve any simulated elapsed
+            // time (now_ms - init_ms) and let real time drive the rest.
+            int64_t now_ms = jint64(cur, "now_ms", real_now_ms());
+            int64_t init_ms = jint64(cur, "init_ms", now_ms);
+            cur["offset_ms"] = now_ms - init_ms;
+            dirty = true;
+        }
+        if (dirty) {
+            cur["updated_at"] = now_iso();
+            kv_set(db, "clock", cur);
+        }
+        return cur;
+    }
     int64_t start_ms = 0;
     std::string source = "system";
+    bool from_config = false;
     if (!cfg.clock_start.empty() && parse_local(cfg.clock_start, cfg.timezone_offset_min, start_ms)) {
         source = "config";
+        from_config = true;
     } else {
         start_ms = real_now_ms();
     }
     LocalTime lt = local_time(start_ms, cfg.timezone_offset_min);
     json j = {{"now_ms", start_ms}, {"init_ms", start_ms}, {"day0", lt.date},
               {"offset_min", cfg.timezone_offset_min}, {"source", source}, {"initialized_at", now_iso()}};
+    if (!from_config) j["offset_ms"] = 0;
     kv_set(db, "clock", j);
     return j;
+}
+
+int64_t effective_now_ms(const json& st) {
+    if (system_clock(st)) return real_now_ms() + jint64(st, "offset_ms", 0);
+    return jint64(st, "now_ms", real_now_ms());
 }
 
 }  // namespace
 
 int64_t clock_now_ms(Database& db, const Config& cfg) {
     json st = ensure_clock(db, cfg);
-    return jint64(st, "now_ms", real_now_ms());
+    // system source = live wall clock + accumulated simulated offset; config and
+    // manual sources stay pinned/simulated for deterministic replay and tests.
+    return effective_now_ms(st);
 }
 
 void clock_set_ms(Database& db, const Config& cfg, int64_t ms) {
     json st = ensure_clock(db, cfg);
-    st["now_ms"] = ms;
+    if (system_clock(st)) {
+        st["offset_ms"] = ms - real_now_ms();
+        st["now_ms"] = ms;
+    } else {
+        st["now_ms"] = ms;
+    }
+    st["updated_at"] = now_iso();
+    kv_set(db, "clock", st);
+}
+
+void clock_sync_real(Database& db, const Config& cfg) {
+    json st = ensure_clock(db, cfg);
+    st["source"] = "system";
+    st["offset_ms"] = 0;
+    st["now_ms"] = real_now_ms();
     st["updated_at"] = now_iso();
     kv_set(db, "clock", st);
 }
 
 int64_t clock_advance_minutes(Database& db, const Config& cfg, int minutes) {
     json st = ensure_clock(db, cfg);
-    if (minutes <= 0) return jint64(st, "now_ms", real_now_ms());
-    int64_t next = jint64(st, "now_ms", real_now_ms()) + static_cast<int64_t>(minutes) * 60000LL;
-    st["now_ms"] = next;
+    if (minutes <= 0) return effective_now_ms(st);
+    if (system_clock(st)) {
+        int64_t off = jint64(st, "offset_ms", 0) + static_cast<int64_t>(minutes) * 60000LL;
+        st["offset_ms"] = off;
+        st["now_ms"] = real_now_ms() + off;
+    } else {
+        int64_t next = jint64(st, "now_ms", real_now_ms()) + static_cast<int64_t>(minutes) * 60000LL;
+        st["now_ms"] = next;
+    }
     st["updated_at"] = now_iso();
     kv_set(db, "clock", st);
-    return next;
+    return effective_now_ms(st);
 }
 
 json clock_info(Database& db, const Config& cfg) {
     json st = ensure_clock(db, cfg);
-    int64_t now_ms = jint64(st, "now_ms", real_now_ms());
+    int64_t now_ms = effective_now_ms(st);
     int offset = jint(st, "offset_min", cfg.timezone_offset_min);
     LocalTime lt = local_time(now_ms, offset);
     int64_t day0_days = 0;
@@ -286,6 +338,11 @@ bool clock_set(Database& db, const Config& cfg, const std::string& datetime) {
     int64_t ms = 0;
     if (!parse_local(datetime, offset, ms)) return false;
     st["now_ms"] = ms;
+    if (system_clock(st)) {
+        // Explicitly setting a world time pins it (paused simulation) until
+        // sync_real is requested; config-sourced clocks keep their semantics.
+        st["source"] = "manual";
+    }
     st["updated_at"] = now_iso();
     kv_set(db, "clock", st);
     return true;

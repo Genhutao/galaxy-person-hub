@@ -235,15 +235,70 @@ class BridgeService:
                                        "official_download_unavailable": res.get("official_download_unavailable", False)})
         return res
 
+    def qq_installers(self) -> Dict[str, Any]:
+        """List cached QQ installer packages (read-only; never downloads/installs)."""
+        lister = getattr(self.qq, "list_installers", None)
+        if callable(lister):
+            res = lister()
+        else:
+            # Minimal fallback for stub/legacy managers: report status with an empty list.
+            st = self.qq.status() if hasattr(self.qq, "status") else {}
+            if not isinstance(st, dict):
+                st = {}
+            res = {
+                "ok": True,
+                "downloads_dir": str(getattr(self.qq, "downloads_dir", "")),
+                "running": bool(st.get("running")),
+                "qq_pids": list(st.get("qq_pids") or []),
+                "current_installer_id": "",
+                "installed_version": str(st.get("installed_version") or ""),
+                "latest_version": str(st.get("latest_version") or ""),
+                "installers": [],
+            }
+        if not isinstance(res, dict):
+            res = {"ok": False, "code": "internal_error", "error": "installer list 响应格式异常"}
+        # Keep the public response shape complete on a fresh bridge: if no latest version
+        # is known yet (no /status cache, no download state), warm it once via pcConfig.
+        # After a failed fetch `_latest_error` is set and this is not retried per poll.
+        if (
+            res.get("ok")
+            and not str(res.get("latest_version") or "").strip()
+            and not getattr(self.qq, "_latest_error", "")
+            and callable(getattr(self.qq, "latest", None))
+        ):
+            try:
+                latest = self.qq.latest(force=False)
+            except Exception:
+                latest = None
+            if isinstance(latest, dict) and latest.get("ok") and latest.get("version"):
+                res = {**res, "latest_version": str(latest.get("version"))}
+        self.log_event("qq_installers", {"ok": res.get("ok"), "count": len(res.get("installers") or []),
+                                         "current": res.get("current_installer_id", "")})
+        return res
+
     def qq_install(self, body: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
         body = body or {}
         force = bool(body.get("force", False))
         force_install = body.get("force_install") is True
         arch = body.get("arch") if isinstance(body.get("arch"), str) else None
-        res = self.qq.ensure_qq(force=force, force_install=force_install, arch=arch)
+        update = body.get("update") is True
+        # `installer_id` / `path` select one cached installer in downloads_dir. An explicit
+        # null/absent key keeps the legacy "download-if-needed then install latest/ready" path.
+        selected = ("installer_id" in body and body.get("installer_id") is not None) or (
+            "path" in body and body.get("path") is not None
+        )
+        if selected:
+            res = self.qq.install_qq(
+                installer_id=body.get("installer_id"), path=body.get("path"),
+                force=force, force_install=force_install, arch=arch, update=update,
+            )
+        else:
+            res = self.qq.ensure_qq(force=force, force_install=force_install, arch=arch)
         self.log_event("qq_install", {"ok": res.get("ok"), "code": res.get("code", ""), "action": res.get("action", ""),
                                       "pending_install": res.get("pending_install", False), "reason": res.get("reason", ""),
-                                      "force_install_while_running": res.get("force_install_while_running", False)})
+                                      "force_install_while_running": res.get("force_install_while_running", False),
+                                      "installer_id": res.get("installer_id", ""), "used_cached": bool(res.get("used_cached")),
+                                      "update": update})
         return res
 
     def qr(self, hwnd: Optional[int] = None) -> Dict[str, Any]:
@@ -559,6 +614,8 @@ def make_handler(service: BridgeService):
                     self._send_json(service.status())
                 elif path == "/qq/status":
                     self._send_json(service.compat_status())
+                elif path == "/qq/installers":
+                    self._send_json(service.qq_installers())
                 elif path == "/qq/qr":
                     qs = urllib.parse.parse_qs(urllib.parse.urlsplit(self.path).query)
                     hw = (qs.get("hwnd") or [""])[0]

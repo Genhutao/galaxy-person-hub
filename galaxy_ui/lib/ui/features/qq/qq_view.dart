@@ -44,6 +44,13 @@ class _QqBridgeViewState extends State<QqBridgeView> {
   String? _busy;
   String? _onebotResult;
 
+  // Cached QQ installer packages (GET /qq/installers) + per-row install state.
+  Map<String, dynamic> _installers = const {};
+  bool? _installersExpanded;
+  String? _installingId;
+  String? _lastInstalledInstallerId;
+  Map<String, dynamic> _recentInstall = const {};
+
   // QR login preview state (read-only window capture).
   Map<String, dynamic>? _qr;
   bool _qrLoading = true;
@@ -121,21 +128,30 @@ class _QqBridgeViewState extends State<QqBridgeView> {
   List<Map<String, dynamic>> get _qqProcesses =>
       asMapList(_phoneQq['qq_processes']);
 
-  List<String> get _nativeFacts {
-    final raw = _ner['native_facts'] ?? _phoneQq['native_facts'];
-    if (raw is Map) {
-      return raw.values
-          .map((e) => e.toString())
-          .where((s) => s.trim().isNotEmpty)
-          .toList();
-    }
-    if (raw is List) {
-      return raw
-          .map((e) => e.toString())
-          .where((s) => s.trim().isNotEmpty)
-          .toList();
-    }
-    return const [];
+  List<Map<String, dynamic>> get _installerRows =>
+      asMapList(_installers['installers']);
+  bool get _installerRunning =>
+      _qqRunning || asBool(_installers['running']);
+  String get _currentInstallerId => asStr(_installers['current_installer_id']);
+  bool get _installersExpandedNow =>
+      _installersExpanded ?? _installerRows.isNotEmpty;
+
+  /// Most recent install info: local result immediately after an install, otherwise
+  /// the status endpoint's `last_install` summary (the "最近安装" row).
+  Map<String, dynamic> get _lastInstallInfo {
+    final statusInstall = asMap(_qq['last_install']);
+    final local = _recentInstall;
+    if (local.isEmpty) return statusInstall;
+    if (statusInstall.isEmpty) return local;
+    return asInt(local['finished_at']) >= asInt(statusInstall['finished_at'])
+        ? local
+        : statusInstall;
+  }
+
+  void _applyInstallers(Map<String, dynamic> res) {
+    if (res.isEmpty) return;
+    if (!asBool(res['ok']) && res['installers'] is! List) return;
+    _installers = res;
   }
 
   // ------------------------------------------------------------------ data
@@ -153,12 +169,14 @@ class _QqBridgeViewState extends State<QqBridgeView> {
         app.repo.fetchQqBridgeStatus(),
         _soft(app.repo.fetchPhoneQqStatus()),
         _soft(app.repo.fetchOutbox()),
+        _soft(app.repo.fetchQqInstallers()),
       ]);
       if (!mounted) return;
       setState(() {
         _status = res[0];
         if (res[1].isNotEmpty) _phoneQq = res[1];
         if (res[2].isNotEmpty) _outbox = res[2];
+        _applyInstallers(res[3]);
         _loading = false;
         _error = null;
         _syncIssue = null;
@@ -193,12 +211,14 @@ class _QqBridgeViewState extends State<QqBridgeView> {
         app.repo.fetchQqBridgeStatus(),
         _soft(app.repo.fetchPhoneQqStatus()),
         _soft(app.repo.fetchOutbox()),
+        _soft(app.repo.fetchQqInstallers()),
       ]);
       if (!mounted) return;
       setState(() {
         _status = res[0];
         if (res[1].isNotEmpty) _phoneQq = res[1];
         if (res[2].isNotEmpty) _outbox = res[2];
+        _applyInstallers(res[3]);
         _updatedAt = DateTime.now();
         _syncIssue = null;
       });
@@ -223,12 +243,14 @@ class _QqBridgeViewState extends State<QqBridgeView> {
         app.repo.fetchQqBridgeStatus(),
         _soft(app.repo.fetchPhoneQqStatus()),
         _soft(app.repo.fetchOutbox()),
+        _soft(app.repo.fetchQqInstallers()),
       ]);
       if (!mounted) return;
       setState(() {
         _status = res[0];
         if (res[1].isNotEmpty) _phoneQq = res[1];
         if (res[2].isNotEmpty) _outbox = res[2];
+        _applyInstallers(res[3]);
         _updatedAt = DateTime.now();
         _syncIssue = null;
       });
@@ -443,7 +465,7 @@ class _QqBridgeViewState extends State<QqBridgeView> {
         if (asBool(res['pending_install']) ||
             action == 'pending_install' ||
             asStr(res['reason']) == 'qq_running') {
-          return 'QQ 正在运行，安装已暂缓（pending_install）。请先自行退出 QQ 再重试；本桥不会关闭任何 QQ 进程。';
+          return 'QQ 正在运行，安装已暂缓；请先退出 QQ 后重试。';
         }
         if (asBool(res['ok']) && action == 'installed') {
           return '已安装 QQ ${asStr(res['installed_version'], asStr(res['selected_version'], ''))}${asStr(res['warning']).isNotEmpty ? '（${asStr(res['warning'])}）' : ''}';
@@ -454,8 +476,90 @@ class _QqBridgeViewState extends State<QqBridgeView> {
         if (!asBool(res['ok'])) return '安装失败：${_resError(res, '桥接未返回安装结果')}';
         return asStr(res['message'], '安装请求已完成');
       },
-      catchHint: '若 QQ 正在运行，请先自行退出后重试',
+      catchHint: '若 QQ 正在运行，请先退出后重试',
     );
+  }
+
+  /// Installs one cached installer package from the list (POST /qq/install with
+  /// `installer_id`), with per-row loading and toast feedback.
+  Future<void> _installCachedInstaller(Map<String, dynamic> row) async {
+    if (_busy != null || _installingId != null) return;
+    final id = asStr(row['id'], asStr(row['filename']));
+    if (id.isEmpty) return;
+    final app = AppScope.of(context, listen: false);
+    if (_installerRunning) {
+      app.toast('QQ 运行中，请先退出 QQ', kind: ToastKind.warning);
+      return;
+    }
+    final filename = asStr(row['filename'], id);
+    final rowVersion = asStr(row['version']);
+    setState(() {
+      _busy = 'install:$id';
+      _installingId = id;
+    });
+    try {
+      final res = await app.repo.installQqInstaller(installerId: id);
+      if (!mounted) return;
+      // Pending wins even if a backend/fake reports ok:true alongside pending_install.
+      if (asBool(res['pending_install']) ||
+          asStr(res['code']) == 'pending_install' ||
+          asStr(res['action']) == 'pending_install') {
+        await _reloadStatus();
+        if (!mounted) return;
+        app.toast(
+          'QQ 正在运行，请先退出 QQ 后再安装',
+          kind: ToastKind.warning,
+          duration: const Duration(milliseconds: 5600),
+        );
+      } else if (asBool(res['ok'])) {
+        final installedVer = asStr(res['installed_version'], rowVersion);
+        final usedFile = asStr(res['filename'], filename);
+        setState(() {
+          _lastInstalledInstallerId = id;
+          _recentInstall = {
+            'ok': true,
+            'installed_version': installedVer,
+            'detected_version': installedVer,
+            'exe_filename': usedFile,
+            'installer_id': asStr(res['installer_id'], id),
+            'used_cached': true,
+            'finished_at':
+                res['finished_at'] ??
+                DateTime.now().millisecondsSinceEpoch / 1000,
+          };
+        });
+        await _reloadStatus();
+        if (!mounted) return;
+        app.toast(
+          '已安装 QQ ${installedVer.isNotEmpty ? installedVer : '安装包'}（$usedFile）',
+          kind: ToastKind.success,
+          duration: const Duration(milliseconds: 5600),
+        );
+      } else {
+        await _reloadStatus();
+        if (!mounted) return;
+        final msg = _resError(res, '安装失败');
+        app.toast(
+          '安装失败：$msg',
+          kind: ToastKind.error,
+          duration: const Duration(milliseconds: 6200),
+        );
+      }
+    } catch (e) {
+      if (!mounted) return;
+      app.toast(
+        '安装失败：${_errText(e)}',
+        kind: ToastKind.error,
+        duration: const Duration(milliseconds: 6200),
+      );
+    } finally {
+      if (mounted) {
+        setState(() {
+          _installingId = null;
+          _busy = null;
+        });
+      }
+    }
   }
 
   // ------------------------------------------------------------------ NeroNet actions
@@ -820,7 +924,7 @@ class _QqBridgeViewState extends State<QqBridgeView> {
               ),
               const SizedBox(height: 2),
               const Text(
-                'QQ BRIDGE · 官方 QQ · NeroNet · OneBot 安全接入',
+                '本地桥接 · 安装包、待命与受控注入',
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
                 style: TextStyle(
@@ -907,7 +1011,6 @@ class _QqBridgeViewState extends State<QqBridgeView> {
     final service = asStr(_status['service'], 'galaxy-qq-bridge');
     final version = asStr(_status['version'], '—');
     final pids = _qqPids;
-    final owned = _ownedAlive;
     final adminRequired = asBool(_status['admin_key_required']);
     final tokenRequired = asBool(_status['post_token_required']);
     final qq = _qq;
@@ -1004,7 +1107,7 @@ class _QqBridgeViewState extends State<QqBridgeView> {
                     ),
                     const SizedBox(height: 3),
                     Text(
-                      '$service · v$version · 只读检测 + 受控桥接操作',
+                      '$service · v$version · 本地桥接服务与运行状态',
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                       style: const TextStyle(
@@ -1087,75 +1190,6 @@ class _QqBridgeViewState extends State<QqBridgeView> {
             ],
           ),
           const SizedBox(height: 12),
-          Container(
-            width: double.infinity,
-            padding: const EdgeInsets.fromLTRB(12, 10, 12, 10),
-            decoration: BoxDecoration(
-              color: Colors.black.withValues(alpha: 0.2),
-              borderRadius: BorderRadius.circular(14),
-              border: Border.all(color: GColors.mint.withValues(alpha: 0.2)),
-            ),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Row(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    const Padding(
-                      padding: EdgeInsets.only(top: 1),
-                      child: Icon(
-                        Icons.gpp_good_rounded,
-                        size: 17,
-                        color: GColors.mint,
-                      ),
-                    ),
-                    const SizedBox(width: 8),
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          const Text(
-                            '仅管理独立桥接程序；不会注入、关闭或修改你的个人 QQ。',
-                            style: TextStyle(
-                              fontSize: 12.8,
-                              fontWeight: FontWeight.w700,
-                              color: GColors.text,
-                              height: 1.45,
-                            ),
-                          ),
-                          const SizedBox(height: 4),
-                          Text(
-                            '当前检测到 ${pids.length} 个 QQ 进程（属于用户个人 QQ），本桥未触碰；本桥自有进程 ${owned.length} 个。'
-                            '停止操作仅作用于本桥 owned_processes，绝不结束任何 QQ 或外部 NeroNet 进程；受控注入仅在你完成三步确认后才会发送。',
-                            style: const TextStyle(
-                              fontSize: 11.4,
-                              color: GColors.textSoft,
-                              height: 1.55,
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-                  ],
-                ),
-                if (asStr(_qq['note']).isNotEmpty) ...[
-                  const SizedBox(height: 6),
-                  Padding(
-                    padding: const EdgeInsets.only(left: 25),
-                    child: Text(
-                      asStr(_qq['note']),
-                      style: const TextStyle(
-                        fontSize: 10.8,
-                        color: GColors.muted,
-                        height: 1.45,
-                      ),
-                    ),
-                  ),
-                ],
-              ],
-            ),
-          ),
-          const SizedBox(height: 12),
           Wrap(
             spacing: 7,
             runSpacing: 7,
@@ -1206,7 +1240,9 @@ class _QqBridgeViewState extends State<QqBridgeView> {
     final running = _qqRunning;
     final pids = _qqPids;
     final dl = asMap(qq['download']);
-    final lastInstall = asMap(qq['last_install']);
+    final lastInstall = _lastInstallInfo;
+    final installingBusy =
+        _busy == 'install' || (_busy?.startsWith('install:') ?? false);
     final dlOk = asBool(dl['ok']);
     final dlVer = asStr(dl['version'], asStr(dl['selected_version'], ''));
     final dlSource = asStr(dl['source'], asStr(dl['download_source'], ''));
@@ -1240,7 +1276,7 @@ class _QqBridgeViewState extends State<QqBridgeView> {
         children: [
           SectionHeader(
             '官方 QQ',
-            subtitle: '只读检测安装与版本 · 不启动 / 不关闭 / 不注入 QQ',
+            subtitle: '安装包与版本状态',
             icon: Icons.forum_rounded,
             accent: GColors.sky,
             trailing: Wrap(
@@ -1374,24 +1410,21 @@ class _QqBridgeViewState extends State<QqBridgeView> {
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Row(
-                    crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      const Padding(
-                        padding: EdgeInsets.only(top: 1),
-                        child: Icon(
-                          Icons.warning_amber_rounded,
-                          size: 16,
-                          color: GColors.amber,
-                        ),
+                      const Icon(
+                        Icons.fiber_manual_record_rounded,
+                        size: 11,
+                        color: GColors.amber,
                       ),
-                      const SizedBox(width: 7),
+                      const SizedBox(width: 6),
                       Expanded(
                         child: Text(
-                          '检测到 QQ 正在运行（${pids.length} 个进程）—— 属于你的个人 QQ，本桥只读检测，不会关闭、结束或注入；安装更新需先自行退出 QQ。',
+                          'QQ 运行中 · ${pids.length} 个进程',
                           style: const TextStyle(
-                            fontSize: 11.8,
+                            fontSize: 12,
+                            fontWeight: FontWeight.w700,
                             color: GColors.amber,
-                            height: 1.55,
+                            height: 1.45,
                           ),
                         ),
                       ),
@@ -1426,7 +1459,7 @@ class _QqBridgeViewState extends State<QqBridgeView> {
           ],
           if (_busy == 'download' ||
               _busy == 'ensure' ||
-              (_busy == 'install' && !running)) ...[
+              (installingBusy && !running)) ...[
             const SizedBox(height: 12),
             Container(
               width: double.infinity,
@@ -1454,7 +1487,7 @@ class _QqBridgeViewState extends State<QqBridgeView> {
                         child: Text(
                           _busy == 'ensure'
                               ? '正在检查版本并预下载 QQ 安装包…'
-                              : (_busy == 'install'
+                              : (installingBusy
                                     ? '正在静默安装 QQ…'
                                     : '正在下载 QQ 安装包并校验…'),
                           style: const TextStyle(
@@ -1476,7 +1509,7 @@ class _QqBridgeViewState extends State<QqBridgeView> {
                   _progressBar(null, GColors.sky),
                   const SizedBox(height: 7),
                   const Text(
-                    '进度为不确定态：桥接在请求完成后才写入 download 摘要；页面每 4 秒轮询 /status，完成后自动更新。请保持此页打开。',
+                    '页面每 4 秒自动刷新状态，完成后更新。',
                     style: TextStyle(
                       fontSize: 10.6,
                       color: GColors.muted,
@@ -1580,6 +1613,8 @@ class _QqBridgeViewState extends State<QqBridgeView> {
               ),
             ),
           ],
+          const SizedBox(height: 12),
+          _buildInstallersSection(),
           if (asStr(qq['version_error']).isNotEmpty) ...[
             const SizedBox(height: 8),
             Text(
@@ -1604,7 +1639,7 @@ class _QqBridgeViewState extends State<QqBridgeView> {
                 accent: GColors.sky,
                 loading: _busy == 'download',
                 onPressed: !busy ? _downloadQq : null,
-                tooltip: 'POST /qq/download · 下载并校验官方 QQ 安装包（可复用缓存、可回退镜像）；不会安装或关闭 QQ',
+                tooltip: '下载安装包（不安装、不关闭 QQ）',
               ),
               _SoftButton(
                 key: const Key('qq_install_btn'),
@@ -1615,41 +1650,365 @@ class _QqBridgeViewState extends State<QqBridgeView> {
                 loading: _busy == 'install',
                 onPressed: installEnabled ? _installQq : null,
                 tooltip: running
-                    ? '检测到 QQ 正在运行；请先自行退出 QQ（本桥不会关闭它）后再安装'
+                    ? 'QQ 运行中，请先退出 QQ'
                     : (!installed
-                          ? 'POST /qq/install · 下载、校验并安装 QQ（仅在无 QQ 运行时）'
+                          ? '安装 QQ 安装包'
                           : (updateAvail
-                                ? 'POST /qq/install · 静默安装更新到 $latest（先确认；不会关闭 QQ）'
-                                : (installEnabled
-                                      ? 'POST /qq/install · 重新安装当前版本'
-                                      : '已是最新版本，无需安装'))),
+                                ? '安装更新到 $latest'
+                                : (installEnabled ? '重新安装当前版本' : '已是最新版本，无需安装'))),
               ),
             ],
           ),
-          const SizedBox(height: 8),
-          Row(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              const Padding(
-                padding: EdgeInsets.only(top: 1),
-                child: Icon(
-                  Icons.info_outline_rounded,
-                  size: 13,
-                  color: GColors.muted,
-                ),
-              ),
-              const SizedBox(width: 6),
-              Expanded(
-                child: Text(
-                  running ? '安装按钮已禁用：请先自行退出全部 QQ 进程，再回到本页安装；本桥不会替你结束 QQ。' : '安装仅在 QQ 未运行时执行；若检测到 QQ 运行，桥接会返回 pending_install 并暂缓安装。',
-                  style: const TextStyle(
-                    fontSize: 10.8,
+          if (running) ...[
+            const SizedBox(height: 8),
+            const Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Padding(
+                  padding: EdgeInsets.only(top: 1),
+                  child: Icon(
+                    Icons.info_outline_rounded,
+                    size: 13,
                     color: GColors.muted,
-                    height: 1.5,
                   ),
+                ),
+                SizedBox(width: 6),
+                Expanded(
+                  child: Text(
+                    'QQ 运行中，安装前请先退出 QQ',
+                    style: TextStyle(
+                      fontSize: 10.8,
+                      color: GColors.muted,
+                      height: 1.5,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+
+  // ------------------------------------------------------------------ cached installers
+  Widget _buildInstallersSection() {
+    final rows = _installerRows;
+    final expanded = _installersExpandedNow;
+    final running = _installerRunning;
+    final dl = asMap(_qq['download']);
+    final dlOk = asBool(dl['ok']);
+    final dlFile = asStr(dl['filename'], asStr(dl['file'], ''));
+    final currentId = _currentInstallerId;
+    final lastInfo = _lastInstallInfo;
+    final lastOk = asBool(lastInfo['ok']);
+    final lastId = asStr(
+      lastInfo['installer_id'],
+      asStr(lastInfo['exe_filename']),
+    );
+    return Container(
+      key: const Key('qq_installers_section'),
+      decoration: BoxDecoration(
+        color: Colors.black.withValues(alpha: 0.16),
+        borderRadius: BorderRadius.circular(13),
+        border: Border.all(color: Colors.white.withValues(alpha: 0.07)),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          InkWell(
+            key: const Key('qq_installers_toggle'),
+            borderRadius: BorderRadius.circular(13),
+            onTap: () =>
+                setState(() => _installersExpanded = !expanded),
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(10, 9, 9, 9),
+              child: Row(
+                children: [
+                  const Icon(
+                    Icons.inventory_2_rounded,
+                    size: 15,
+                    color: GColors.sky,
+                  ),
+                  const SizedBox(width: 7),
+                  Expanded(
+                    child: Text(
+                      '安装包列表（${rows.length}）',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(
+                        fontSize: 12.2,
+                        fontWeight: FontWeight.w700,
+                        color: GColors.text,
+                      ),
+                    ),
+                  ),
+                  if (rows.isNotEmpty)
+                    Padding(
+                      padding: const EdgeInsets.only(right: 6),
+                      child: Text(
+                        running ? 'QQ 运行中' : '点击安装',
+                        style: TextStyle(
+                          fontSize: 10.2,
+                          color: running ? GColors.amber : GColors.muted,
+                        ),
+                      ),
+                    ),
+                  Icon(
+                    expanded
+                        ? Icons.expand_less_rounded
+                        : Icons.expand_more_rounded,
+                    size: 18,
+                    color: GColors.muted,
+                  ),
+                ],
+              ),
+            ),
+          ),
+          if (expanded || rows.isEmpty) ...[
+            Container(height: 1, color: Colors.white.withValues(alpha: 0.06)),
+            if (rows.isEmpty)
+              const Padding(
+                padding: EdgeInsets.fromLTRB(11, 10, 11, 11),
+                child: Row(
+                  children: [
+                    Icon(
+                      Icons.download_for_offline_outlined,
+                      size: 14,
+                      color: GColors.muted,
+                    ),
+                    SizedBox(width: 6),
+                    Expanded(
+                      child: Text(
+                        '暂无已下载的安装包；点击「下载安装包」获取。',
+                        style: TextStyle(
+                          fontSize: 11.2,
+                          color: GColors.muted,
+                          height: 1.45,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              )
+            else ...[
+              if (running)
+                const Padding(
+                  padding: EdgeInsets.fromLTRB(10, 8, 10, 0),
+                  child: Row(
+                    children: [
+                      Icon(
+                        Icons.info_outline_rounded,
+                        size: 13,
+                        color: GColors.amber,
+                      ),
+                      SizedBox(width: 6),
+                      Expanded(
+                        child: Text(
+                          'QQ 运行中，请先退出 QQ',
+                          style: TextStyle(
+                            fontSize: 10.8,
+                            color: GColors.amber,
+                            height: 1.45,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              Padding(
+                padding: const EdgeInsets.fromLTRB(8, 8, 8, 2),
+                child: Column(
+                  children: [
+                    for (final row in rows)
+                      Padding(
+                        padding: const EdgeInsets.only(bottom: 7),
+                        child: _buildInstallerRow(
+                          row,
+                          running: running,
+                          busy: _busy != null || _installingId != null,
+                          dlCurrent: dlOk ? dlFile : '',
+                          currentId: currentId,
+                          installedHere:
+                              _lastInstalledInstallerId == asStr(row['id']) ||
+                              (lastOk &&
+                                  (lastId == asStr(row['id']) ||
+                                      lastId == asStr(row['filename']))),
+                        ),
+                      ),
+                  ],
                 ),
               ),
             ],
+          ],
+        ],
+      ),
+    );
+  }
+
+  Widget _buildInstallerRow(
+    Map<String, dynamic> row, {
+    required bool running,
+    required bool busy,
+    required String dlCurrent,
+    required String currentId,
+    required bool installedHere,
+  }) {
+    final id = asStr(row['id'], asStr(row['filename']));
+    final filename = asStr(row['filename'], id);
+    final version = asStr(row['version']);
+    final bytes = asInt(row['bytes']);
+    final source = asStr(row['source']);
+    final sha = asStr(row['sha256']);
+    final authOk = row['auth_ok'];
+    final authStatus = asStr(row['auth_status']);
+    final current =
+        asBool(row['current']) ||
+        (dlCurrent.isNotEmpty && id == dlCurrent) ||
+        (currentId.isNotEmpty && id == currentId);
+    final reused = asBool(row['reused']);
+    final installing = _installingId == id;
+    final canInstall = !running && !busy && !installing;
+    final title = version.isNotEmpty ? 'QQ $version' : filename;
+    final shortSha = sha.isEmpty
+        ? ''
+        : (sha.length > 12 ? '${sha.substring(0, 12)}…' : sha);
+    final authChip = authOk == true
+        ? const PillBadge(
+            'Authenticode 通过',
+            icon: Icons.verified_rounded,
+            color: GColors.mint,
+            dense: true,
+          )
+        : (authOk == false
+              ? const PillBadge(
+                  'Authenticode 未通过',
+                  icon: Icons.gpp_bad_rounded,
+                  color: GColors.coral,
+                  dense: true,
+                )
+              : const PillBadge(
+                  '未校验',
+                  icon: Icons.gpp_maybe_rounded,
+                  color: GColors.muted,
+                  dense: true,
+                ));
+    final meta = <String>[
+      if (bytes > 0) _fmtBytes(bytes),
+      if (source.isNotEmpty) _srcLabel(source),
+      '下载于 ${_fmtWhen(row['downloaded_at'])}',
+      if (shortSha.isNotEmpty) 'SHA-256 $shortSha',
+    ];
+    return Container(
+      key: Key('qq_installer_row_$id'),
+      padding: const EdgeInsets.fromLTRB(10, 8, 9, 8),
+      decoration: BoxDecoration(
+        color: current
+            ? GColors.mint.withValues(alpha: 0.055)
+            : Colors.white.withValues(alpha: 0.03),
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(
+          color: current
+              ? GColors.mint.withValues(alpha: 0.28)
+              : Colors.white.withValues(alpha: 0.07),
+        ),
+      ),
+      child: Row(
+        children: [
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Wrap(
+                  spacing: 5,
+                  runSpacing: 4,
+                  crossAxisAlignment: WrapCrossAlignment.center,
+                  children: [
+                    Text(
+                      title,
+                      style: const TextStyle(
+                        fontSize: 12.4,
+                        fontWeight: FontWeight.w700,
+                        color: GColors.text,
+                        height: 1.3,
+                      ),
+                    ),
+                    if (current)
+                      const PillBadge(
+                        '当前就绪',
+                        icon: Icons.download_done_rounded,
+                        color: GColors.mint,
+                        dense: true,
+                      ),
+                    if (reused)
+                      const PillBadge(
+                        '复用缓存',
+                        icon: Icons.replay_rounded,
+                        color: GColors.sky,
+                        dense: true,
+                      ),
+                    if (installedHere)
+                      const PillBadge(
+                        '最近已安装',
+                        icon: Icons.check_circle_rounded,
+                        color: GColors.mint,
+                        dense: true,
+                      ),
+                    Tooltip(
+                      message: authStatus.isEmpty
+                          ? '尚未校验 Authenticode 签名'
+                          : 'Authenticode 状态：$authStatus',
+                      child: authChip,
+                    ),
+                  ],
+                ),
+                if (version.isNotEmpty && filename.isNotEmpty) ...[
+                  const SizedBox(height: 3),
+                  Text(
+                    filename,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(
+                      fontSize: 10.4,
+                      color: GColors.textSoft,
+                      fontFamily: 'Consolas',
+                      height: 1.35,
+                    ),
+                  ),
+                ],
+                const SizedBox(height: 4),
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 2,
+                  children: [
+                    for (final part in meta)
+                      Text(
+                        part,
+                        style: const TextStyle(
+                          fontSize: 10.2,
+                          color: GColors.muted,
+                          height: 1.35,
+                        ),
+                      ),
+                  ],
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(width: 8),
+          _SoftButton(
+            key: Key('qq_installer_install_$id'),
+            label: installing ? '安装中…' : '安装',
+            icon: Icons.system_update_alt_rounded,
+            primary: canInstall,
+            accent: GColors.mint,
+            loading: installing,
+            onPressed: canInstall ? () => _installCachedInstaller(row) : null,
+            tooltip: running
+                ? 'QQ 运行中，请先退出 QQ'
+                : (installing
+                      ? '正在安装 $filename'
+                      : (busy ? '正在处理其他操作' : '安装缓存安装包 $filename')),
           ),
         ],
       ),
@@ -1679,7 +2038,6 @@ class _QqBridgeViewState extends State<QqBridgeView> {
       asStr(asMap(ner['paths'])['install_dir'], ''),
     );
     final readiness = asMap(ner['readiness']);
-    final facts = _nativeFacts;
     final busy = _busy != null;
     final canStandby = !busy && installed && !bridgeRunning;
     final canInject = !busy && installed && !bridgeRunning;
@@ -1924,70 +2282,6 @@ class _QqBridgeViewState extends State<QqBridgeView> {
                 ),
             ],
           ),
-          if (facts.isNotEmpty) ...[
-            const SizedBox(height: 12),
-            Container(
-              width: double.infinity,
-              padding: const EdgeInsets.fromLTRB(11, 9, 11, 10),
-              decoration: BoxDecoration(
-                color: Colors.black.withValues(alpha: 0.18),
-                borderRadius: BorderRadius.circular(13),
-                border: Border.all(color: Colors.white.withValues(alpha: 0.07)),
-              ),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Row(
-                    children: [
-                      const Icon(
-                        Icons.verified_user_rounded,
-                        size: 14,
-                        color: GColors.mint,
-                      ),
-                      const SizedBox(width: 6),
-                      const Text(
-                        '桥接安全约束（native_facts）',
-                        style: TextStyle(
-                          fontSize: 11.5,
-                          fontWeight: FontWeight.w700,
-                          color: GColors.textSoft,
-                        ),
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: 6),
-                  for (final f in facts)
-                    Padding(
-                      padding: const EdgeInsets.only(bottom: 4),
-                      child: Row(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          const Padding(
-                            padding: EdgeInsets.only(top: 5),
-                            child: Icon(
-                              Icons.circle,
-                              size: 4,
-                              color: GColors.mint,
-                            ),
-                          ),
-                          const SizedBox(width: 7),
-                          Expanded(
-                            child: Text(
-                              f,
-                              style: const TextStyle(
-                                fontSize: 10.9,
-                                color: GColors.textSoft,
-                                height: 1.5,
-                              ),
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-                ],
-              ),
-            ),
-          ],
           const SizedBox(height: 14),
           Wrap(
             spacing: 8,
@@ -2038,33 +2332,8 @@ class _QqBridgeViewState extends State<QqBridgeView> {
               ),
             ],
           ),
-          const SizedBox(height: 8),
-          const Row(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Padding(
-                padding: EdgeInsets.only(top: 1),
-                child: Icon(
-                  Icons.info_outline_rounded,
-                  size: 13,
-                  color: GColors.muted,
-                ),
-              ),
-              SizedBox(width: 6),
-              Expanded(
-                child: Text(
-                  '安全待命只发送 {confirm_inject:false}（不带 bot_pid），以 -AdminPid 排除现有 QQ；受控注入必须完成三步确认。启动桥不会启动 QQ，Windows 官方 QQ 需你在登录窗口自行扫码。',
-                  style: TextStyle(
-                    fontSize: 10.8,
-                    color: GColors.muted,
-                    height: 1.5,
-                  ),
-                ),
-              ),
-            ],
-          ),
           if (asStr(ner['note']).isNotEmpty) ...[
-            const SizedBox(height: 6),
+            const SizedBox(height: 8),
             Text(
               asStr(ner['note']),
               style: const TextStyle(
@@ -4139,6 +4408,7 @@ String _srcLabel(String source) {
     case 'official':
       return '官方源';
     case 'mirror':
+    case 'github_mirror':
       return 'GitHub 镜像';
     case 'none':
       return '无可用源';

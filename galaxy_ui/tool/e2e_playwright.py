@@ -302,7 +302,7 @@ def run_other_pages(pg: Page, res: Results):
     res.check("world page shows room + simulated phone", "房间" in txt and "实时手机" in txt, f"len={len(txt)}")
 
     # ---- QQ bridge -----------------------------------------------------------
-    click(pg, *SIDEBAR["qq"], wait=4500)
+    click(pg, *SIDEBAR["qq"], wait=9000)
     shot(pg, "29_qq_bridge")
     txt = pg.evaluate("() => document.body.innerText")
     res.check("qq bridge page shows safe status", "9.9.20" in txt and "9.9.38" in txt and "NeroNet" in txt, f"len={len(txt)}")

@@ -891,7 +891,7 @@ json PersonHub::maintenance_time(const json& body) {
         changed = true;
     }
     if (body.is_object() && jbool(body, "sync_real", false)) {
-        envtime::clock_set_ms(db_, cfg_, envtime::real_now_ms());
+        envtime::clock_sync_real(db_, cfg_);
         changed = true;
     }
     if (!changed) throw ApiError(400, "bad_request", "provide set, advance_minutes or sync_real");

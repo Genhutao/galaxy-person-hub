@@ -88,7 +88,7 @@ class _QqInjectDialogState extends State<QqInjectDialog> {
     final h = asInt(proc['h']);
     final visible = asBool(proc['visible']);
     if (pid == widget.suggestedPid) {
-      return w > 0 ? '主窗口 $w×$h · 通常是你的个人 QQ，请勿选择' : '主窗口进程 · 通常是你的个人 QQ，请勿选择';
+      return w > 0 ? '主窗口 $w×$h · 通常是个人 QQ，请勿选择' : '主窗口进程 · 通常是个人 QQ，请勿选择';
     }
     if (w > 0) {
       return 'QQ 进程 · 窗口 $w×$h${visible ? '' : '（后台/隐藏）'}';
@@ -169,9 +169,8 @@ class _QqInjectDialogState extends State<QqInjectDialog> {
                         ),
                         const SizedBox(height: 4),
                         const Text(
-                          '只有在你确认目标是「测试 / 机器人专用 QQ」时才可继续。受控注入会向桥接发送 { confirm_inject: true, bot_pid }，'
-                          'NeroNet 会以 -BotPid 方式接入该 QQ；若目标是你的个人 QQ，机器人可能读取或回复消息，并带来账号风控。'
-                          '本桥不会关闭、结束或重启任何 QQ 进程。',
+                          '仅限测试 / 机器人专用 QQ：确认后将发送 { confirm_inject: true, bot_pid }，'
+                          'NeroNet 以 -BotPid 接入该进程；若目标是个人 QQ，机器人可能读取或回复消息，并带来账号风控。',
                           style: TextStyle(
                             fontSize: 12,
                             color: GColors.textSoft,
@@ -191,7 +190,7 @@ class _QqInjectDialogState extends State<QqInjectDialog> {
               children: [
                 PillBadge(
                   widget.qqPids.isNotEmpty
-                      ? '检测到 ${widget.qqPids.length} 个 QQ 进程（个人 QQ）'
+                      ? '检测到 ${widget.qqPids.length} 个 QQ 进程'
                       : '未检测到运行中的 QQ 进程',
                   icon: Icons.forum_rounded,
                   color: widget.qqPids.isNotEmpty
@@ -231,8 +230,7 @@ class _QqInjectDialogState extends State<QqInjectDialog> {
                   ),
                 ),
                 child: const Text(
-                  '检测到 QQ 正在运行，且这些进程属于用户个人 QQ。若无法区分哪个是专用机器人 QQ，请取消并先自行退出个人 QQ；'
-                  '本页不会替你关闭它，也不会自动选择或自动注入。',
+                  '检测到 QQ 进程：若无法区分哪个是专用机器人 QQ，请取消并先自行退出个人 QQ；本页不会自动选择或注入 PID。',
                   style: TextStyle(
                     fontSize: 11.6,
                     color: GColors.amber,
@@ -245,7 +243,7 @@ class _QqInjectDialogState extends State<QqInjectDialog> {
             _StepHeader(
               step: '1',
               title: '选择注入目标 PID（bot_pid）',
-              subtitle: '只选测试 / 机器人专用 QQ 的进程；标有「主窗口」的通常是个人 QQ',
+              subtitle: '只选测试 / 机器人专用 QQ；标有「主窗口」的通常是个人 QQ',
             ),
             const SizedBox(height: 8),
             if (entries.isEmpty)
@@ -260,7 +258,7 @@ class _QqInjectDialogState extends State<QqInjectDialog> {
                   ),
                 ),
                 child: const Text(
-                  '当前没有可选的 QQ 进程。注入需要已运行的专用 QQ 进程；请先自行启动专用 QQ 并登录，或在下方向手动输入 PID。',
+                  '当前没有可选的 QQ 进程；请先自行启动专用 QQ 并登录，或手动输入 PID。',
                   style: TextStyle(
                     fontSize: 12,
                     color: GColors.textSoft,
@@ -371,7 +369,7 @@ class _QqInjectDialogState extends State<QqInjectDialog> {
                     const SizedBox(width: 10),
                     const Expanded(
                       child: Text(
-                        '我确认：所选 PID 是测试 / 机器人专用 QQ，不是我的个人 QQ；我已知晓注入可能导致的账号风控与消息读取风险，并自行承担后果。',
+                        '我确认：所选 PID 是测试 / 机器人专用 QQ，不是我的个人 QQ；我已知晓注入可能导致的账号风控与消息读取风险。',
                         style: TextStyle(
                           fontSize: 12.2,
                           color: GColors.textSoft,
@@ -387,7 +385,7 @@ class _QqInjectDialogState extends State<QqInjectDialog> {
             const _StepHeader(
               step: '3',
               title: '输入确认口令',
-              subtitle: '逐字输入大写 INJECT（区分大小写）；输入错误不会启用按钮',
+              subtitle: '逐字输入大写 INJECT（区分大小写）',
             ),
             const SizedBox(height: 6),
             TextField(
@@ -449,8 +447,8 @@ class _QqInjectDialogState extends State<QqInjectDialog> {
                   Expanded(
                     child: Text(
                       ready
-                          ? '三项确认已完成：将发送 { confirm_inject: true, bot_pid: $pid }，仅当点击「确认受控注入」后才会执行。'
-                          : '还需完成：${missing.join('、')}。确认按钮在全部完成前保持禁用。',
+                          ? '三项确认已完成：点击「确认受控注入」后将发送 { confirm_inject: true, bot_pid: $pid }。'
+                          : '还需完成：${missing.join('、')}。',
                       style: TextStyle(
                         fontSize: 11.6,
                         height: 1.5,

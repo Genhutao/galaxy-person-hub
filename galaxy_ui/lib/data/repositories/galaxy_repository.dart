@@ -193,6 +193,11 @@ class GalaxyRepository {
   Future<Map<String, dynamic>> manualCoreSet(Map<String, dynamic> body) =>
       api.postMap('hub', '/api/maintenance/core/manual', body: body);
 
+  /// Batch-write the four core_self entries (identity/values/boundaries/narrative)
+  /// in one request; used by the "写入初始身份" flow.
+  Future<Map<String, dynamic>> saveCoreInitialIdentity(Map<String, dynamic> body) =>
+      api.postMap('hub', '/api/maintenance/core/initial-identity', body: body);
+
   Future<Map<String, dynamic>> rollbackCoreRequest(String requestId, {String reason = ''}) =>
       api.postMap('hub', '/api/maintenance/core/rollback',
           body: {'request_id': requestId, 'reason': reason.isEmpty ? 'ui_rollback' : reason});
@@ -214,6 +219,10 @@ class GalaxyRepository {
   }
 
   Future<Map<String, dynamic>> refreshWeather() => api.postMap('hub', '/api/weather/refresh', body: {});
+
+  /// Snap the in-world clock back to the live wall clock (real time).
+  Future<Map<String, dynamic>> syncWorldTime() =>
+      api.postMap('hub', '/api/maintenance/time', body: {'sync_real': true});
 
   Future<Map<String, dynamic>> worldAct(String intent, String target, {Map<String, dynamic>? params}) =>
       api.postMap('hub', '/api/world/act', body: {
@@ -237,6 +246,17 @@ class GalaxyRepository {
 
   Future<Map<String, dynamic>> fetchQqQr({int? hwnd}) => api.getMap('qq', '/qq/qr',
       query: {if (hwnd != null) 'hwnd': '$hwnd'});
+
+  /// Cached/downloaded QQ installers known to the isolated bridge.
+  Future<Map<String, dynamic>> fetchQqInstallers() => api.getMap('qq', '/qq/installers');
+
+  /// Install a specific cached installer (by id) or the ready/current one.
+  Future<Map<String, dynamic>> installQqInstaller({String? installerId, String? path, bool update = false}) =>
+      api.postMap('qq', '/qq/install', body: {
+        if (installerId != null) 'installer_id': installerId,
+        if (path != null) 'path': path,
+        'update': update,
+      }, timeout: const Duration(seconds: 300));
 
   // ---------------------------------------------------------------- models & agents
   Future<ModelsBundle> fetchModelsBundle() async {
@@ -265,6 +285,12 @@ class GalaxyRepository {
 
   Future<Map<String, dynamic>> saveModelProviders(Map<String, dynamic> body) =>
       api.postMap('hub', '/api/model-providers', body: body);
+
+  /// Ask the Hub to query a provider's OpenAI-compatible /models endpoint.
+  /// Body: {provider_id?, base_url?, api_key?} — a non-empty api_key overrides
+  /// the stored key for this probe only and is never echoed back.
+  Future<Map<String, dynamic>> discoverProviderModels(Map<String, dynamic> body) =>
+      api.postMap('hub', '/api/model-providers/discover', body: body, timeout: const Duration(seconds: 40));
 
   Future<Map<String, dynamic>> standaloneChat(String text, {String? threadId}) => api.postMap(
         'gateway',

@@ -37,6 +37,10 @@ public:
     // Manual/admin correction path (admin only at API layer); applies without the
     // automatic reviewers but is audited/versioned and rollback-able.
     json manual_set(const json& body);
+    // Batch initial-identity write for core_self (identity/values/boundaries/
+    // narrative) in one audited, rollback-able change; used by the "写入初始身份"
+    // UI flow. Core_self entries allow up to 1000 UTF-8 chars each.
+    json initial_identity(const json& body);
     // Manual/admin or automatic observation rollback.
     json rollback_request(const json& body, const std::string& actor = "admin");
     // Observation audit: auto-commit matured provisional changes or auto-rollback

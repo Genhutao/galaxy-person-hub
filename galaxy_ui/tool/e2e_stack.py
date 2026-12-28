@@ -1,9 +1,10 @@
 """Isolated E2E stack for the Galaxy Flutter UI.
 
-Starts an isolated C++ Hub on 18193 and an isolated standalone gateway on
-18196 (serving galaxy_ui/build/web at /ui/) without touching the production
-stack on 18093-18096. Phone Runtime (18094) and QQ Bridge (18095) are reused
-read-only for status views.
+Starts an isolated C++ Hub on 18193, an isolated QQ Bridge on 18195 (its own
+home with fake cached installers; read-only QQ process detection, no QQ actions)
+and an isolated standalone gateway on 18196 (serving galaxy_ui/build/web at
+/ui/) without touching the production stack on 18093-18096 or production QQ
+bridge 18095. Phone Runtime (18094) is reused read-only for status views.
 
 Usage (run from repo root I:\\AI-new-Fram):
     python galaxy_ui/tool/e2e_stack.py start [--seed]
@@ -32,9 +33,12 @@ TMP = Path(r"I:\AI-myfish-2\tmp\ui-e2e")
 HOME = TMP / "home"
 STATE = TMP / "stack.json"
 HUB_PORT = 18193
+QQ_PORT = 18195
 GATEWAY_PORT = 18196
 GATEWAY_URL = f"http://127.0.0.1:{GATEWAY_PORT}"
 HUB_URL = f"http://127.0.0.1:{HUB_PORT}"
+QQ_URL = f"http://127.0.0.1:{QQ_PORT}"
+QQ_HOME = TMP / "qq-home"
 
 DETACHED = 0x00000008 | 0x00000200  # DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP
 
@@ -74,13 +78,49 @@ def _write_config() -> None:
 
     cfg = json.loads(json.dumps(sc.DEFAULT_CONFIG))
     cfg["hub"].update({"url": HUB_URL, "port": HUB_PORT, "exe": str(HUB_EXE_SRC)})
-    # Reuse production phone runtime / QQ bridge read-only for status views.
+    # Reuse production phone runtime read-only for status views; QQ bridge is
+    # the isolated instance on 18195 (never production 18095).
     cfg["phone_runtime"].update({"enabled": True, "url": "http://127.0.0.1:18094", "port": 18094})
-    cfg["qq_bridge"].update({"enabled": True, "url": "http://127.0.0.1:18095", "port": 18095})
+    cfg["qq_bridge"].update({"enabled": True, "url": QQ_URL, "port": QQ_PORT})
     cfg["gateway"].update({"host": "127.0.0.1", "port": GATEWAY_PORT, "api_key_env": "GALAXY_STANDALONE_GATEWAY_KEY"})
     cfg["ui"].update({"enabled": True, "dir": str(UI_BUILD)})
     HOME.mkdir(parents=True, exist_ok=True)
     (HOME / "config.json").write_text(json.dumps(cfg, ensure_ascii=False, indent=2), encoding="utf-8")
+
+
+def _seed_qq_home() -> None:
+    """Create an isolated QQ bridge home with two fake cached installer files.
+
+    The files are small zero-filled placeholders so the installer list/UI can be
+    exercised without downloading or installing real QQ. Real QQ is running on
+    this machine, so any actual install attempt returns pending_install and never
+    runs an installer.
+    """
+    import hashlib
+
+    dl = QQ_HOME / "downloads"
+    state = QQ_HOME / "state"
+    dl.mkdir(parents=True, exist_ok=True)
+    state.mkdir(parents=True, exist_ok=True)
+    now = time.time()
+
+    def make(name: str, size: int, mtime: float) -> tuple[Path, str]:
+        f = dl / name
+        data = b"\0" * size
+        f.write_bytes(data)
+        os.utime(f, (mtime, mtime))
+        return f, hashlib.sha256(data).hexdigest()
+
+    f1, sha1 = make("QQ_9.9.33_260813_x64_01.exe", 2 * 1024 * 1024, now - 600)
+    make("QQ_9.9.38_260901_x64_01.exe", 3 * 1024 * 1024, now - 7200)
+    (state / "qq_download.json").write_text(json.dumps({
+        "ok": True, "source": "github_mirror", "download_source": "github_mirror",
+        "version": "9.9.33", "selected_version": "9.9.33", "official_version": "9.9.38",
+        "official_download_unavailable": True,
+        "filename": f1.name, "file": f1.name, "path": str(f1), "bytes": f1.stat().st_size,
+        "sha256": sha1, "downloaded_at": now - 600, "reused": False,
+        "authenticode": {"ok": True, "verified": True, "status": "Valid", "subject": "Tencent"},
+    }, ensure_ascii=False, indent=2), encoding="utf-8")
 
 
 def start(seed: bool = False) -> None:
@@ -100,6 +140,7 @@ def start(seed: bool = False) -> None:
     bin_dir.mkdir(parents=True, exist_ok=True)
     hub_exe = bin_dir / "galaxy_person.exe"
     shutil.copy2(HUB_EXE_SRC, hub_exe)
+    _seed_qq_home()
     _write_config()
 
     env = dict(os.environ)
@@ -120,6 +161,22 @@ def start(seed: bool = False) -> None:
     if not _wait(HUB_URL + "/health", 25):
         raise SystemExit(f"hub failed to start; log: {(HOME / 'logs' / 'hub.log').read_text(errors='replace')[-2000:]}")
 
+    qq_log = open(HOME / "logs" / "qq.log", "wb")
+    qq = subprocess.Popen(
+        [sys.executable, "-m", "galaxy_qq_bridge", "--home", str(QQ_HOME), "serve",
+         "--port", str(QQ_PORT), "--ingest-url", "http://127.0.0.1:18199/qq/onebot", "--hub-url", HUB_URL],
+        env=env, cwd=str(ROOT), stdin=subprocess.DEVNULL, stdout=qq_log, stderr=subprocess.STDOUT,
+        creationflags=DETACHED,
+    )
+    if not _wait(QQ_URL + "/health", 25):
+        raise SystemExit(f"qq bridge failed to start; log: {(HOME / 'logs' / 'qq.log').read_text(errors='replace')[-2000:]}")
+    # Warm the bridge's version/status caches once so the page's first poll is fast
+    # (the isolated bridge has no cached pcConfig yet).
+    try:
+        _get(QQ_URL + "/status", timeout=40)
+    except Exception:  # noqa: BLE001
+        pass
+
     gw_log = open(HOME / "logs" / "gateway.log", "wb")
     gw = subprocess.Popen(
         [sys.executable, "-m", "galaxy_standalone", "--home", str(HOME), "serve", "--host", "127.0.0.1", "--port", str(GATEWAY_PORT)],
@@ -129,7 +186,8 @@ def start(seed: bool = False) -> None:
     if not _wait(GATEWAY_URL + "/health", 25):
         raise SystemExit(f"gateway failed to start; log: {(HOME / 'logs' / 'gateway.log').read_text(errors='replace')[-2000:]}")
 
-    state = {"hub_pid": hub.pid, "gateway_pid": gw.pid, "home": str(HOME), "hub_port": HUB_PORT, "gateway_port": GATEWAY_PORT}
+    state = {"hub_pid": hub.pid, "gateway_pid": gw.pid, "qq_pid": qq.pid, "home": str(HOME),
+             "hub_port": HUB_PORT, "qq_port": QQ_PORT, "gateway_port": GATEWAY_PORT}
     STATE.write_text(json.dumps(state, indent=2), encoding="utf-8")
     print(json.dumps({"started": True, **state}, ensure_ascii=False))
     if seed:
@@ -141,7 +199,7 @@ def stop() -> None:
         print("no stack state")
         return
     state = json.loads(STATE.read_text(encoding="utf-8"))
-    for key in ("gateway_pid", "hub_pid"):
+    for key in ("gateway_pid", "qq_pid", "hub_pid"):
         pid = state.get(key)
         if not pid:
             continue
@@ -219,13 +277,29 @@ def seed_data() -> None:
     # 6) Set mind state a bit more alive.
     print("mind", _post(HUB_URL + "/api/maintenance/mind/set", {"energy": 74, "focus": 68, "irritability": 18, "intoxication": 0}).get("ok"))
 
+    # 7) Direct provider catalog for the models UI. The base_url points at a
+    # throwaway local mock started by e2e_improvements.py (models scan); the key
+    # is a clearly fake E2E value stored write-only in the isolated Hub.
+    r = _post(HUB_URL + "/api/model-providers", {"providers": {"opendesign": {
+        "display_name": "OpenDesign (E2E)",
+        "base_url": "http://127.0.0.1:18199/v1",
+        "api_key": "sk-e2e-stored-key-1234567890",
+        "models": ["deepseek-v4-flash", "deepseek-v4-pro"],
+    }}})
+    print("provider", r.get("ok"), [x.get("id") for x in r.get("providers", [])],
+          [x.get("api_key_masked") for x in r.get("providers", [])])
+
 
 def status() -> None:
-    out = {"hub": None, "gateway": None}
+    out = {"hub": None, "qq": None, "gateway": None}
     try:
         out["hub"] = _get(HUB_URL + "/health")
     except Exception as e:  # noqa: BLE001
         out["hub"] = {"error": str(e)}
+    try:
+        out["qq"] = _get(QQ_URL + "/health")
+    except Exception as e:  # noqa: BLE001
+        out["qq"] = {"error": str(e)}
     try:
         out["gateway"] = _get(GATEWAY_URL + "/api/standalone/status")
     except Exception as e:  # noqa: BLE001

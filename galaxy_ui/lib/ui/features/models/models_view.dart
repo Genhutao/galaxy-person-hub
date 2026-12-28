@@ -8,6 +8,8 @@ import 'package:galaxy_ui/state/app_scope.dart';
 import 'package:galaxy_ui/ui/core/effects/motion_widgets.dart';
 import 'package:galaxy_ui/ui/core/theme/galaxy_theme.dart';
 import 'package:galaxy_ui/ui/core/widgets/states.dart';
+import 'package:galaxy_ui/ui/features/models/models_bulk_dialog.dart';
+import 'package:galaxy_ui/ui/features/models/models_payloads.dart';
 import 'package:galaxy_ui/ui/features/models/provider_editor.dart';
 
 /// Models & Agents: primary route hero, role-routing matrix (main + 10
@@ -189,11 +191,7 @@ class _ModelsViewState extends State<ModelsView> {
     return text.isEmpty ? '未知错误' : text;
   }
 
-  String _normalizeEffort(String raw) {
-    final e = raw.trim().toLowerCase();
-    if (e == 'default' || e == 'auto') return '';
-    return e;
-  }
+  String _normalizeEffort(String raw) => normalizeReasoningEffort(raw);
 
   Future<void> _load({bool initial = false, bool notify = false}) async {
     if (!mounted) return;
@@ -454,6 +452,79 @@ class _ModelsViewState extends State<ModelsView> {
     }
   }
 
+  // ------------------------------------------------------------------ bulk set
+  Future<void> _openBulkSetDialog() async {
+    if (_saving || _refreshing) return;
+    final names = _agentNames;
+    // Use the persisted (loaded) assignments, not unsaved row drafts: applying
+    // reloads the bundle, so "only unassigned" must match what the Hub still
+    // has empty (a draft that was never saved will not survive the reload).
+    final currentAgentModels = <String, String>{
+      for (final n in names) n: asStr(_origAgents[n]?.model).trim(),
+    };
+    final bulkOptions = <BulkModelOption>[
+      for (final o in _buildOptions())
+        BulkModelOption(
+          key: o.key,
+          provider: o.provider,
+          model: o.model,
+          isMain: o.isMain,
+          roles: o.roles,
+          source: o.source,
+        ),
+    ];
+    final app = AppScope.of(context, listen: false);
+    final request = await showBulkSetDialog(
+      context,
+      options: bulkOptions,
+      agentNames: names,
+      currentAgentModels: currentAgentModels,
+      onApply: (req) async {
+        // Explicit main + explicit per-agent map (no wildcard): every agent is
+        // written and marked explicitly assigned. Unassigned scope only writes
+        // agents whose current model is empty and leaves main untouched.
+        final patch = buildBulkAssignmentsPatch(
+          provider: req.provider,
+          model: req.model,
+          reasoningEffort: req.effort,
+          unassignedOnly: req.scope == BulkSetScope.unassigned,
+          agentNames: names,
+          currentAgentModels: currentAgentModels,
+        );
+        if (patch.isEmpty) {
+          const msg = '没有可应用的代理，请检查当前分配状态';
+          app.toast('一键设置失败：$msg', kind: ToastKind.error);
+          return msg;
+        }
+        try {
+          final res = await app.repo.saveModelAssignments(patch);
+          if (res['ok'] == false) {
+            final msg = asStr(res['error'], '服务端拒绝了批量设置');
+            app.toast('一键设置失败：$msg', kind: ToastKind.error);
+            return msg;
+          }
+          return null;
+        } catch (e) {
+          final msg = _friendlyError(e);
+          app.toast('一键设置失败：$msg', kind: ToastKind.error);
+          return msg;
+        }
+      },
+    );
+    if (!mounted || request == null) return;
+    final targetLabel = request.scope == BulkSetScope.all
+        ? '主模型 + ${request.targetAgentNames.length} 个代理'
+        : '${request.targetAgentNames.length} 个未指定代理';
+    final effortLabel = reasoningEffortLabel(request.effort, bulk: true);
+    app.toast(
+      '已设置 $targetLabel：${request.routeKey} · $effortLabel',
+      kind: ToastKind.success,
+    );
+    // Reload from the Hub so dirty indicators reset and the assigned counters
+    // (hero + matrix) reflect the explicit assignments written above.
+    await _load();
+  }
+
   // ------------------------------------------------------------------ providers
   Future<void> _openProviderEditor({Map<String, dynamic>? existing}) async {
     final ids = (_bundle?.providers ?? const <Map<String, dynamic>>[])
@@ -467,8 +538,9 @@ class _ModelsViewState extends State<ModelsView> {
     );
     if (!mounted) return;
     if (saved) {
-      // The dialog surfaces server errors inline; on success reload the catalog
-      // from the Hub so key-configured flags reflect current server env.
+      // The dialog surfaces server errors inline and refreshes its own masked
+      // key status; reload the catalog from the Hub so provider cards reflect
+      // the latest key status and model list (saved or cleared).
       await _load();
     }
   }
@@ -1091,7 +1163,7 @@ class _ModelsViewState extends State<ModelsView> {
           icon: Icons.smart_toy_rounded,
           title: '角色路由矩阵',
           subtitle:
-              '主模型 + ${names.length} 个维护代理 · 选择 provider::model 与推理强度，仅提交被修改的字段',
+              '主模型 + ${names.length} 个维护代理 · 单行修改仅提交变更字段 · 支持「一键设置全部」统一主模型与代理',
           accent: GColors.amber,
           trailing: Wrap(
             spacing: 7,
@@ -1105,6 +1177,15 @@ class _ModelsViewState extends State<ModelsView> {
                   icon: Icons.edit_rounded,
                   dense: true,
                 ),
+              GradientButton(
+                key: const Key('models_bulk_set'),
+                label: '一键设置全部',
+                icon: Icons.auto_awesome_rounded,
+                primary: true,
+                compact: true,
+                accent: GColors.amber,
+                onPressed: (_saving || _refreshing) ? null : _openBulkSetDialog,
+              ),
               _MiniToggle(
                 key: const Key('models_only_assigned'),
                 label: '仅显示已分配',
@@ -1287,7 +1368,7 @@ class _ModelsViewState extends State<ModelsView> {
       icon: Icons.dns_rounded,
       title: 'Provider 目录',
       subtitle:
-          '直连 Provider（base_url + api_key_env）· Hub 仅保存环境变量名，绝不保存或回显明文 API Key',
+          '直连 Provider（base_url + API Key + 模型清单）· 密钥直接保存到服务端并脱敏展示，界面不回显明文 · 支持扫描模型',
       accent: GColors.cyan,
       trailing: GradientButton(
         key: const Key('models_add_provider'),
@@ -1322,7 +1403,7 @@ class _ModelsViewState extends State<ModelsView> {
                   ),
                   const SizedBox(height: 4),
                   const Text(
-                    '新增 Provider 后即可在角色路由矩阵中选择 provider::model；密钥只通过服务端环境变量提供。',
+                    '新增 Provider 后即可在角色路由矩阵中选择 provider::model；API Key 直接保存到服务端（仅脱敏展示），并支持一键扫描可用模型。',
                     textAlign: TextAlign.center,
                     style: TextStyle(
                       fontSize: 11.5,
@@ -1362,7 +1443,7 @@ class _ModelsViewState extends State<ModelsView> {
               const SizedBox(width: 6),
               Expanded(
                 child: Text(
-                  '密钥状态仅来自服务端 api_key_configured 布尔值；api_key_env 指向 Hub 进程环境变量。修改 env 名称后需在服务端提供对应密钥，否则调用返回 api_key_env_missing；本地回环端点可免密钥（local_no_key）。',
+                  '密钥状态来自服务端 api_key_configured / api_key_masked：已保存的密钥只显示脱敏尾号（如 ••••••••abcd），界面不回显明文；编辑时留空保持不变、输入新值即覆盖，也可清除已保存密钥。本地回环端点可免密钥（local_no_key）。',
                   style: const TextStyle(
                     fontSize: 10.5,
                     color: GColors.muted,
@@ -1665,7 +1746,7 @@ class _ModelsViewState extends State<ModelsView> {
               SizedBox(width: 6),
               Expanded(
                 child: Text(
-                  '请求经网关代理到 Hub 主模型路由（默认非流式，超时 120s）；失败时显示服务端错误信息（如 402 配额不足、504 超时、api_key_env_missing）。此操作会真实消耗模型调用，测试节奏由验证方控制。',
+                  '请求经网关代理到 Hub 主模型路由（默认非流式，超时 120s）；失败时显示服务端错误信息（如 402 配额不足、504 超时、密钥未配置）。此操作会真实消耗模型调用，测试节奏由验证方控制。',
                   style: TextStyle(
                     fontSize: 10.5,
                     color: GColors.muted,
@@ -2115,8 +2196,7 @@ class _RoleRow extends StatelessWidget {
       ],
     );
 
-    final effortValue =
-        const ['', 'low', 'medium', 'high'].contains(draft.effort)
+    final effortValue = kReasoningEffortValues.contains(draft.effort)
         ? draft.effort
         : '';
     final effortWidget = _EffortDropdown(
@@ -2456,19 +2536,18 @@ class _ProviderCard extends StatelessWidget {
     final id = asStr(provider['id'], 'provider');
     final display = asStr(provider['display_name'], id);
     final baseUrl = asStr(provider['base_url']);
-    final env = asStr(provider['api_key_env']);
     final configured = asBool(provider['api_key_configured']);
     final localNoKey = asBool(provider['local_no_key']);
     final models = asMapList(provider['models']);
-    final keyColor = localNoKey
-        ? GColors.sky
-        : (configured ? GColors.mint : GColors.amber);
-    final keyText = localNoKey
-        ? '本地直连 · 无需密钥'
-        : (configured ? 'Key 已配置' : 'Key 未配置');
-    final keyIcon = localNoKey
-        ? Icons.lan_rounded
-        : (configured ? Icons.verified_user_rounded : Icons.key_off_rounded);
+    final keyColor = configured
+        ? GColors.mint
+        : (localNoKey ? GColors.sky : GColors.amber);
+    // Display-safe status label derived from server fields only; the provider
+    // response never contains a plaintext key and the card never shows env vars.
+    final keyText = providerCardKeyLabel(provider);
+    final keyIcon = configured
+        ? Icons.verified_user_rounded
+        : (localNoKey ? Icons.lan_rounded : Icons.key_off_rounded);
 
     return Container(
       padding: const EdgeInsets.fromLTRB(12, 11, 12, 11),
@@ -2574,35 +2653,6 @@ class _ProviderCard extends StatelessWidget {
             runSpacing: 6,
             crossAxisAlignment: WrapCrossAlignment.center,
             children: [
-              Container(
-                padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 4),
-                decoration: BoxDecoration(
-                  color: Colors.black.withValues(alpha: 0.24),
-                  borderRadius: BorderRadius.circular(7),
-                  border: Border.all(
-                    color: Colors.white.withValues(alpha: 0.07),
-                  ),
-                ),
-                child: Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    const Icon(
-                      Icons.key_rounded,
-                      size: 11,
-                      color: GColors.muted,
-                    ),
-                    const SizedBox(width: 4),
-                    Text(
-                      'api_key_env: ${env.isEmpty ? '（未设置）' : env}',
-                      style: const TextStyle(
-                        fontSize: 10.5,
-                        color: GColors.textSoft,
-                        fontFamily: 'Consolas',
-                      ),
-                    ),
-                  ],
-                ),
-              ),
               for (final m in models)
                 PillBadge(
                   asStr(m['id'], '?'),

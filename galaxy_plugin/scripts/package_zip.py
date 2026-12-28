@@ -61,6 +61,9 @@ OUR_TEST_FILES = [
     "test_standalone_core.py",
     "test_standalone.py",
     "test_qq_bridge.py",
+    "test_user_directory.py",
+    "test_standalone_ui.py",
+    "test_ui_improvements_backend.py",
     "test_dsh_plugin.mjs",
 ]
 
@@ -492,6 +495,17 @@ def build_full() -> Path:
     entries += file_map_for_tree(ROOT / "galaxy_qq_bridge", f"{root}/galaxy_qq_bridge", include=py_src)
     entries.append((ROOT / "galaxy_plugin" / "scripts" / "package_standalone.py", f"{root}/galaxy_plugin/scripts/package_standalone.py"))
     entries.append((ROOT / "galaxy_plugin" / "scripts" / "package_qq_bridge.py", f"{root}/galaxy_plugin/scripts/package_qq_bridge.py"))
+    # Flutter management UI source, tests, E2E tools and curated docs screenshots
+    # (build outputs are rebuilt by the user; never ship .dart_tool/artifacts).
+    def ui_include(rel: str) -> bool:
+        if rel.startswith(("build/", "artifacts/", ".dart_tool/", ".idea/", "windows/flutter/ephemeral/")):
+            return False
+        if rel == "galaxy_ui.iml" or rel == "tool/sync_github.py" or rel.endswith((".pyc", ".log")):
+            return False
+        if rel.startswith("windows/flutter/generated_"):
+            return False
+        return True
+    entries += file_map_for_tree(ROOT / "galaxy_ui", f"{root}/galaxy_ui", include=ui_include)
     # Our test files only.
     for name in OUR_TEST_FILES:
         entries.append((ROOT / "tests" / name, f"{root}/tests/{name}"))

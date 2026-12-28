@@ -6,29 +6,47 @@ import 'package:galaxy_ui/ui/core/effects/motion_widgets.dart';
 import 'package:galaxy_ui/ui/core/theme/galaxy_theme.dart';
 import 'package:galaxy_ui/ui/core/widgets/dialogs.dart';
 import 'package:galaxy_ui/ui/core/widgets/states.dart';
+import 'package:galaxy_ui/ui/features/models/models_payloads.dart';
 
 /// Opens the provider add/edit dialog. Returns true when the provider catalog
-/// was updated successfully. The dialog never reads or submits any literal
-/// API key: only `api_key_env` (environment variable name) is editable.
+/// changed on the server (saved, or a stored key was cleared) so the caller
+/// should reload the catalog.
+///
+/// The dialog never pre-fills or echoes a stored API key: the API Key field
+/// always starts empty and is write-only (masked, with an explicit show/hide
+/// toggle for what the user typed in this session). A legacy `api_key_env`
+/// value is carried through unchanged as hidden data and is not shown in the UI.
 Future<bool> showProviderEditor(
   BuildContext context, {
   Map<String, dynamic>? existing,
   List<String> existingIds = const [],
 }) async {
+  var changed = false;
   final saved = await showDialog<bool>(
     context: context,
     barrierColor: Colors.black.withValues(alpha: 0.62),
-    builder: (ctx) =>
-        _ProviderEditorDialog(existing: existing, existingIds: existingIds),
+    builder: (ctx) => _ProviderEditorDialog(
+      existing: existing,
+      existingIds: existingIds,
+      onChanged: () => changed = true,
+    ),
   );
-  return saved ?? false;
+  return saved == true || changed;
 }
 
 class _ProviderEditorDialog extends StatefulWidget {
   final Map<String, dynamic>? existing;
   final List<String> existingIds;
 
-  const _ProviderEditorDialog({this.existing, this.existingIds = const []});
+  /// Invoked when a side action (clear stored key) mutated the server state
+  /// while the dialog stayed open, so the caller still reloads on close.
+  final VoidCallback? onChanged;
+
+  const _ProviderEditorDialog({
+    this.existing,
+    this.existingIds = const [],
+    this.onChanged,
+  });
 
   @override
   State<_ProviderEditorDialog> createState() => _ProviderEditorDialogState();
@@ -38,57 +56,73 @@ class _ProviderEditorDialogState extends State<_ProviderEditorDialog> {
   late final TextEditingController _id;
   late final TextEditingController _displayName;
   late final TextEditingController _baseUrl;
-  late final TextEditingController _apiKeyEnv;
+  late final TextEditingController _apiKey;
   late final TextEditingController _models;
 
+  /// Local mirror of the provider entry, initialized from [widget.existing]
+  /// and refreshed from server save/clear responses so the masked key status
+  /// updates without ever holding a plaintext key.
+  late Map<String, dynamic> _current;
+
+  /// Existing hidden `api_key_env` value; never edited or displayed, only sent
+  /// back unchanged so legacy server-side environment fallback keeps working.
+  late String _hiddenApiKeyEnv;
+
   bool _saving = false;
+  bool _discovering = false;
+  bool _clearing = false;
+  bool _obscureKey = true;
   String? _error;
+  String? _discoverError;
 
   bool get _isEdit => widget.existing != null;
+  bool get _busy => _saving || _discovering || _clearing;
 
   @override
   void initState() {
     super.initState();
     final e = widget.existing ?? const <String, dynamic>{};
+    _current = Map<String, dynamic>.from(e);
+    _hiddenApiKeyEnv = asStr(e['api_key_env']);
     _id = TextEditingController(text: asStr(e['id']));
     _displayName = TextEditingController(text: asStr(e['display_name']));
     _baseUrl = TextEditingController(text: asStr(e['base_url']));
-    _apiKeyEnv = TextEditingController(text: asStr(e['api_key_env']));
+    // Always empty: a stored key is write-only and must never be prefilled.
+    _apiKey = TextEditingController();
     _models = TextEditingController(
       text: asMapList(e['models'])
-          .map((m) => asStr(m['id']))
+          .map((m) => asStr(m['id'] ?? m['model']))
           .where((s) => s.isNotEmpty)
           .join(', '),
     );
+    _models.addListener(_onModelsChanged);
+  }
+
+  void _onModelsChanged() {
+    if (mounted) setState(() {});
   }
 
   @override
   void dispose() {
+    _models.removeListener(_onModelsChanged);
     _id.dispose();
     _displayName.dispose();
     _baseUrl.dispose();
-    _apiKeyEnv.dispose();
+    _apiKey.dispose();
     _models.dispose();
     super.dispose();
   }
 
-  String _friendlyError(Object e) =>
-      e.toString().replaceFirst('Exception: ', '');
-
-  List<String> _parseModels() {
-    final seen = <String>{};
-    final out = <String>[];
-    for (final raw in _models.text.split(RegExp(r'[,，\n]'))) {
-      final id = raw.trim();
-      if (id.isNotEmpty && seen.add(id)) out.add(id);
-    }
-    return out;
+  String _friendlyError(Object e) {
+    final text = e.toString().replaceFirst('Exception: ', '').trim();
+    return text.isEmpty ? '未知错误' : text;
   }
+
+  List<String> _parseModels() => parseModelIdList(_models.text);
 
   String? _validate() {
     final id = _id.text.trim();
     final base = _baseUrl.text.trim();
-    final env = _apiKeyEnv.text.trim();
     if (id.isEmpty) return 'Provider ID 不能为空';
     if (!RegExp(r'^[A-Za-z0-9_.-]{1,40}$').hasMatch(id)) {
       return 'Provider ID 只能包含字母、数字、下划线、连字符与点，长度 1–40';
@@ -100,36 +134,177 @@ class _ProviderEditorDialogState extends State<_ProviderEditorDialog> {
     if (!base.startsWith('http://') && !base.startsWith('https://')) {
       return 'Base URL 必须以 http:// 或 https:// 开头';
     }
-    if (env.isNotEmpty && !RegExp(r'^[A-Za-z_][A-Za-z0-9_]*$').hasMatch(env)) {
-      return 'api_key_env 必须是合法的环境变量名（字母/数字/下划线，且不以数字开头）';
-    }
     return null;
   }
 
+  // ------------------------------------------------------------------ scan
+  Future<void> _discoverModels() async {
+    if (_busy) return;
+    final app = AppScope.of(context, listen: false);
+    final base = _baseUrl.text.trim();
+    if (base.isEmpty) {
+      setState(() => _discoverError = '请先填写 Base URL 再扫描模型');
+      app.toast('请先填写 Base URL 再扫描模型', kind: ToastKind.warning);
+      return;
+    }
+    if (!base.startsWith('http://') && !base.startsWith('https://')) {
+      setState(() => _discoverError = 'Base URL 必须以 http:// 或 https:// 开头');
+      app.toast('Base URL 必须以 http:// 或 https:// 开头', kind: ToastKind.warning);
+      return;
+    }
+    final existingId = _isEdit ? asStr(widget.existing?['id']).trim() : '';
+    final typedKey = _apiKey.text.trim();
+    final body = <String, dynamic>{
+      if (existingId.isNotEmpty) 'provider_id': existingId,
+      'base_url': base,
+      // Non-empty typed key overrides the stored key for this probe only and
+      // is never saved or echoed by the scan request.
+      if (typedKey.isNotEmpty) 'api_key': typedKey,
+    };
+    setState(() {
+      _discovering = true;
+      _discoverError = null;
+      _error = null;
+    });
+    try {
+      final res = await app.repo.discoverProviderModels(body);
+      if (!mounted) return;
+      if (res['ok'] == false) {
+        final raw = asStr(res['error']).trim();
+        final detail = raw.isEmpty ? '服务端未返回模型列表' : raw;
+        setState(() {
+          _discovering = false;
+          _discoverError = '扫描失败：$detail';
+        });
+        app.toast('扫描模型失败：$detail', kind: ToastKind.error);
+        return;
+      }
+      final discovered = <String>[];
+      for (final m in asMapList(res['models'])) {
+        final id = asStr(m['id'] ?? m['model']).trim();
+        if (id.isNotEmpty) discovered.add(id);
+      }
+      final merged = mergeDiscoveredModelIds(
+        existing: _parseModels(),
+        discovered: discovered,
+      );
+      _models.text = merged.join(', ');
+      setState(() {
+        _discovering = false;
+        _discoverError = null;
+      });
+      app.toast(
+        '扫描到 ${discovered.length} 个模型',
+        kind: discovered.isEmpty ? ToastKind.warning : ToastKind.success,
+      );
+    } catch (e) {
+      if (!mounted) return;
+      final msg = _friendlyError(e);
+      setState(() {
+        _discovering = false;
+        _discoverError = '扫描失败：$msg';
+      });
+      app.toast('扫描模型失败：$msg', kind: ToastKind.error);
+    }
+  }
+
+  // ------------------------------------------------------------------ clear stored key
+  Future<void> _clearSavedKey() async {
+    if (_busy || !_isEdit) return;
+    final app = AppScope.of(context, listen: false);
+    final confirmed = await showGalaxyConfirm(
+      context,
+      title: '清除已保存的 API Key？',
+      message: '将从服务端删除该 Provider 已保存的 API Key；清除后再次调用需要重新填写密钥。界面不会回显任何已保存的密钥。',
+      confirmLabel: '清除密钥',
+      cancelLabel: '取消',
+      danger: true,
+      icon: Icons.key_off_rounded,
+    );
+    if (!confirmed || !mounted) return;
+    final id = asStr(_current['id'], _id.text.trim()).trim();
+    final body = buildProviderClearBody(_current);
+    setState(() {
+      _clearing = true;
+      _error = null;
+      _discoverError = null;
+    });
+    try {
+      final res = await app.repo.saveModelProviders(body);
+      if (!mounted) return;
+      if (res['ok'] == false) {
+        final msg = asStr(res['error'], '服务端拒绝了清除密钥请求');
+        setState(() {
+          _clearing = false;
+          _error = msg;
+        });
+        app.toast('清除已保存密钥失败：$msg', kind: ToastKind.error);
+        return;
+      }
+      final updated = findProviderInResponse(res, id);
+      if (updated != null) {
+        _current = {..._current, ...updated};
+        final env = asStr(updated['api_key_env']);
+        if (env.isNotEmpty) _hiddenApiKeyEnv = env;
+      } else {
+        // The server acknowledged the clear but omitted the provider entry:
+        // reflect the new state locally until the catalog is reloaded.
+        _current = {
+          ..._current,
+          'api_key_configured': false,
+          'api_key_masked': '',
+          'api_key_source': 'none',
+        };
+      }
+      // The write-only field never carries the old key; drop any unsaved input
+      // as well so the form stays consistent with the cleared server state.
+      _apiKey.clear();
+      widget.onChanged?.call();
+      setState(() {
+        _clearing = false;
+        _discoverError = null;
+      });
+      app.toast('已清除已保存的 API Key', kind: ToastKind.success);
+    } catch (e) {
+      if (!mounted) return;
+      final msg = _friendlyError(e);
+      setState(() {
+        _clearing = false;
+        _error = msg;
+      });
+      app.toast('清除已保存密钥失败：$msg', kind: ToastKind.error);
+    }
+  }
+
+  // ------------------------------------------------------------------ save
   Future<void> _submit() async {
-    if (_saving) return;
+    if (_busy) return;
     final app = AppScope.of(context, listen: false);
     final invalid = _validate();
     if (invalid != null) {
-      setState(() => _error = invalid);
+      setState(() {
+        _error = invalid;
+        _discoverError = null;
+      });
       return;
     }
     final id = _id.text.trim();
-    final display = _displayName.text.trim();
-    final body = <String, dynamic>{
-      'id': id,
-      'display_name': display.isEmpty ? id : display,
-      'base_url': _baseUrl.text.trim(),
-      'api_key_env': _apiKeyEnv.text.trim(),
-      'models': [
-        for (final m in _parseModels()) {'id': m},
-      ],
-      // Intentionally never sends api_key / api_key_value: the Hub rejects
-      // literal keys and only stores the environment variable name.
-    };
+    // Single-provider shorthand. `api_key` is only sent when the user typed a
+    // new value; blank means "keep the stored key". `api_key_env` is the hidden
+    // legacy value carried through unchanged. The key is never logged.
+    final body = buildProviderPayload(
+      id: id,
+      displayName: _displayName.text,
+      baseUrl: _baseUrl.text,
+      models: _parseModels(),
+      apiKeyEnv: _hiddenApiKeyEnv,
+      apiKey: _apiKey.text,
+      existingModels: providerModelsById(_current),
+    );
     setState(() {
       _saving = true;
       _error = null;
+      _discoverError = null;
     });
     try {
       final res = await app.repo.saveModelProviders(body);
@@ -142,6 +317,15 @@ class _ProviderEditorDialogState extends State<_ProviderEditorDialog> {
         });
         app.toast('保存 Provider 失败：$msg', kind: ToastKind.error);
         return;
+      }
+      // Write-only key: clear the local field as soon as the server accepted it
+      // and refresh local state from the response so the masked status matches.
+      _apiKey.clear();
+      final updated = findProviderInResponse(res, id);
+      if (updated != null) {
+        _current = {..._current, ...updated};
+        final env = asStr(updated['api_key_env']);
+        if (env.isNotEmpty) _hiddenApiKeyEnv = env;
       }
       app.toast(
         _isEdit ? 'Provider「$id」已更新' : 'Provider「$id」已添加',
@@ -161,19 +345,31 @@ class _ProviderEditorDialogState extends State<_ProviderEditorDialog> {
 
   @override
   Widget build(BuildContext context) {
-    final e = widget.existing ?? const <String, dynamic>{};
-    final configured = asBool(e['api_key_configured']);
-    final localNoKey = asBool(e['local_no_key']);
-    final env = asStr(e['api_key_env']);
+    final keyStatus = resolveProviderKeyStatus(_isEdit ? _current : null);
+    final showClearKey = _isEdit && keyStatus.canClearStored;
+    final keyChipColor = keyStatus.effectiveConfigured
+        ? GColors.mint
+        : GColors.amber;
+    final keyChipIcon = keyStatus.localNoKey && keyStatus.masked.isEmpty
+        ? Icons.lan_rounded
+        : (keyStatus.configured
+              ? Icons.verified_user_rounded
+              : (keyStatus.localNoKey
+                    ? Icons.lan_rounded
+                    : Icons.key_off_rounded));
+    final keyHint = keyStatus.effectiveConfigured
+        ? '留空保持不变，输入新值即覆盖'
+        : 'sk-...（直接保存到服务端）';
     return GalaxyDialog(
+      key: const Key('provider_editor_dialog'),
       title: _isEdit ? '编辑 Provider' : '新增 Provider',
-      subtitle: '直连 Provider 目录 · 仅维护 base_url、api_key_env 与模型清单',
+      subtitle: '直连 Provider 目录 · 维护 Base URL、API Key 与模型清单',
       icon: Icons.dns_rounded,
       accent: GColors.amber,
       width: 620,
       actions: [
         TextButton(
-          onPressed: _saving ? null : () => Navigator.of(context).pop(false),
+          onPressed: _busy ? null : () => Navigator.of(context).pop(false),
           style: TextButton.styleFrom(foregroundColor: GColors.textSoft),
           child: const Text('取消'),
         ),
@@ -183,74 +379,13 @@ class _ProviderEditorDialogState extends State<_ProviderEditorDialog> {
           icon: _saving ? null : Icons.save_rounded,
           primary: true,
           accent: GColors.amber,
-          onPressed: _saving ? null : _submit,
+          onPressed: _busy ? null : _submit,
         ),
       ],
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         mainAxisSize: MainAxisSize.min,
         children: [
-          Container(
-            padding: const EdgeInsets.fromLTRB(11, 9, 11, 9),
-            decoration: BoxDecoration(
-              color: GColors.amber.withValues(alpha: 0.07),
-              borderRadius: BorderRadius.circular(12),
-              border: Border.all(color: GColors.amber.withValues(alpha: 0.24)),
-            ),
-            child: const Row(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Icon(Icons.shield_outlined, size: 16, color: GColors.amber),
-                SizedBox(width: 8),
-                Expanded(
-                  child: Text(
-                    '安全约束：界面只维护环境变量名 api_key_env，不读取、不展示、不提交任何明文 API Key。密钥需由 Hub 服务端进程环境变量提供，Hub 只保存变量名。',
-                    style: TextStyle(
-                      fontSize: 11.5,
-                      color: GColors.textSoft,
-                      height: 1.5,
-                    ),
-                  ),
-                ),
-              ],
-            ),
-          ),
-          if (_isEdit) ...[
-            const SizedBox(height: 10),
-            Wrap(
-              spacing: 8,
-              runSpacing: 6,
-              crossAxisAlignment: WrapCrossAlignment.center,
-              children: [
-                const Text(
-                  '当前服务端密钥状态',
-                  style: TextStyle(fontSize: 11.5, color: GColors.muted),
-                ),
-                if (localNoKey)
-                  const PillBadge(
-                    '本地直连 · 无需密钥',
-                    color: GColors.sky,
-                    icon: Icons.lan_rounded,
-                    dense: true,
-                  )
-                else if (configured)
-                  PillBadge(
-                    '已配置${env.isEmpty ? '' : ' · $env'}',
-                    color: GColors.mint,
-                    icon: Icons.verified_user_rounded,
-                    dense: true,
-                  )
-                else
-                  PillBadge(
-                    '未配置${env.isEmpty ? ' · 未指定环境变量' : ' · $env'}',
-                    color: GColors.amber,
-                    icon: Icons.key_off_rounded,
-                    dense: true,
-                  ),
-              ],
-            ),
-          ],
-          const SizedBox(height: 14),
           Row(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
@@ -262,7 +397,7 @@ class _ProviderEditorDialogState extends State<_ProviderEditorDialog> {
                   child: TextField(
                     key: const Key('provider_id_input'),
                     controller: _id,
-                    enabled: !_isEdit && !_saving,
+                    enabled: !_isEdit && !_busy,
                     textInputAction: TextInputAction.next,
                     decoration: InputDecoration(
                       hintText: 'provider-id',
@@ -294,7 +429,7 @@ class _ProviderEditorDialogState extends State<_ProviderEditorDialog> {
                   child: TextField(
                     key: const Key('provider_display_name_input'),
                     controller: _displayName,
-                    enabled: !_saving,
+                    enabled: !_busy,
                     textInputAction: TextInputAction.next,
                     decoration: const InputDecoration(
                       hintText: '如 OpenDesign 直连',
@@ -313,7 +448,7 @@ class _ProviderEditorDialogState extends State<_ProviderEditorDialog> {
             child: TextField(
               key: const Key('provider_base_url_input'),
               controller: _baseUrl,
-              enabled: !_saving,
+              enabled: !_busy,
               textInputAction: TextInputAction.next,
               decoration: const InputDecoration(hintText: 'https://host/v1'),
               style: const TextStyle(
@@ -324,54 +459,186 @@ class _ProviderEditorDialogState extends State<_ProviderEditorDialog> {
             ),
           ),
           const SizedBox(height: 12),
-          LabeledField(
-            label: 'api_key_env',
-            hint: 'Hub 服务端保存密钥的环境变量名（可留空：本地回环 / 免密钥端点）',
-            child: TextField(
-              key: const Key('provider_api_key_env_input'),
-              controller: _apiKeyEnv,
-              enabled: !_saving,
-              textInputAction: TextInputAction.next,
-              decoration: const InputDecoration(
-                hintText: '如 GALAXY_PROVIDER_OPENDESIGN_KEY',
+          Row(
+            children: [
+              const Text(
+                'API Key',
+                style: TextStyle(
+                  fontSize: 12.5,
+                  color: GColors.textSoft,
+                  fontWeight: FontWeight.w600,
+                ),
               ),
-              style: const TextStyle(
-                color: GColors.text,
-                fontSize: 13,
-                fontFamily: 'Consolas',
+              const SizedBox(width: 8),
+              Expanded(
+                child: Align(
+                  alignment: Alignment.centerLeft,
+                  child: PillBadge(
+                    keyStatus.chipLabel,
+                    color: keyChipColor,
+                    icon: keyChipIcon,
+                    dense: true,
+                  ),
+                ),
               ),
+            ],
+          ),
+          const SizedBox(height: 7),
+          TextField(
+            key: const Key('provider_api_key_input'),
+            controller: _apiKey,
+            enabled: !_busy,
+            obscureText: _obscureKey,
+            autocorrect: false,
+            enableSuggestions: false,
+            textInputAction: TextInputAction.next,
+            decoration: InputDecoration(
+              hintText: keyHint,
+              prefixIcon: const Icon(
+                Icons.key_rounded,
+                size: 16,
+                color: GColors.amber,
+              ),
+              prefixIconConstraints: const BoxConstraints(
+                minWidth: 36,
+                minHeight: 36,
+              ),
+              suffixIcon: IconButton(
+                key: const Key('provider_api_key_toggle'),
+                tooltip: _obscureKey ? '显示本次输入' : '隐藏输入',
+                onPressed: _busy
+                    ? null
+                    : () => setState(() => _obscureKey = !_obscureKey),
+                icon: Icon(
+                  _obscureKey
+                      ? Icons.visibility_rounded
+                      : Icons.visibility_off_rounded,
+                  size: 17,
+                  color: GColors.muted,
+                ),
+              ),
+            ),
+            style: const TextStyle(
+              color: GColors.text,
+              fontSize: 13,
+              fontFamily: 'Consolas',
             ),
           ),
-          const SizedBox(height: 5),
-          const Text(
-            '修改 api_key_env 名称后，请确认 Hub 服务端环境变量中已提供对应密钥；否则调用会返回 api_key_env_missing。界面上不存在密钥输入框。',
-            style: TextStyle(
-              fontSize: 10.5,
-              color: GColors.muted,
-              height: 1.45,
-            ),
+          const SizedBox(height: 6),
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.center,
+            children: [
+              Expanded(
+                child: Text(
+                  keyStatus.helperText,
+                  key: const Key('provider_key_helper'),
+                  style: const TextStyle(
+                    fontSize: 10.5,
+                    color: GColors.muted,
+                    height: 1.45,
+                  ),
+                ),
+              ),
+              if (showClearKey) ...[
+                const SizedBox(width: 8),
+                TextButton(
+                  key: const Key('provider_clear_key_btn'),
+                  onPressed: _busy ? null : _clearSavedKey,
+                  style: TextButton.styleFrom(
+                    foregroundColor: GColors.coral,
+                    padding: const EdgeInsets.symmetric(horizontal: 6),
+                    minimumSize: const Size(0, 28),
+                    tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                  ),
+                  child: Text(
+                    _clearing ? '清除中…' : '清除已保存密钥',
+                    style: const TextStyle(
+                      fontSize: 11.5,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                ),
+              ],
+            ],
           ),
           const SizedBox(height: 12),
-          LabeledField(
-            label: '模型清单',
-            hint: '逗号分隔，可含 provider::model 中的 model 部分',
-            child: TextField(
-              key: const Key('provider_models_input'),
-              controller: _models,
-              enabled: !_saving,
-              minLines: 2,
-              maxLines: 4,
-              decoration: const InputDecoration(
-                hintText: 'deepseek-v4-flash, deepseek-v4-pro',
+          Row(
+            children: [
+              const Text(
+                '模型清单',
+                style: TextStyle(
+                  fontSize: 12.5,
+                  color: GColors.textSoft,
+                  fontWeight: FontWeight.w600,
+                ),
               ),
-              style: const TextStyle(
-                color: GColors.text,
-                fontSize: 13,
-                fontFamily: 'Consolas',
-                height: 1.5,
+              const SizedBox(width: 8),
+              const Expanded(
+                child: Text(
+                  '逗号分隔，可含 provider::model 中的 model 部分',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(fontSize: 11, color: GColors.muted),
+                ),
               ),
+              const SizedBox(width: 8),
+              _DiscoverButton(
+                loading: _discovering,
+                enabled: !_saving && !_clearing,
+                onTap: _discoverModels,
+              ),
+            ],
+          ),
+          const SizedBox(height: 7),
+          TextField(
+            key: const Key('provider_models_input'),
+            controller: _models,
+            enabled: !_busy,
+            minLines: 2,
+            maxLines: 4,
+            decoration: const InputDecoration(
+              hintText: 'deepseek-v4-flash, deepseek-v4-pro',
+            ),
+            style: const TextStyle(
+              color: GColors.text,
+              fontSize: 13,
+              fontFamily: 'Consolas',
+              height: 1.5,
             ),
           ),
+          if (_discoverError != null) ...[
+            const SizedBox(height: 7),
+            Container(
+              key: const Key('provider_discover_error'),
+              padding: const EdgeInsets.fromLTRB(9, 7, 9, 7),
+              decoration: BoxDecoration(
+                color: GColors.coral.withValues(alpha: 0.08),
+                borderRadius: BorderRadius.circular(9),
+                border: Border.all(color: GColors.coral.withValues(alpha: 0.32)),
+              ),
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  const Icon(
+                    Icons.error_outline_rounded,
+                    size: 14,
+                    color: GColors.coral,
+                  ),
+                  const SizedBox(width: 6),
+                  Expanded(
+                    child: Text(
+                      _discoverError!,
+                      style: const TextStyle(
+                        fontSize: 11.5,
+                        color: GColors.coral,
+                        height: 1.45,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ],
           const SizedBox(height: 8),
           Wrap(
             spacing: 6,
@@ -385,6 +652,15 @@ class _ProviderEditorDialogState extends State<_ProviderEditorDialog> {
                   dense: true,
                 ),
             ],
+          ),
+          const SizedBox(height: 6),
+          const Text(
+            '扫描会请求当前 Base URL 的 /models 端点；如填写了新的 API Key，仅用于本次探测，不会因扫描而保存。',
+            style: TextStyle(
+              fontSize: 10.5,
+              color: GColors.muted,
+              height: 1.45,
+            ),
           ),
           if (_error != null) ...[
             const SizedBox(height: 12),
@@ -420,6 +696,68 @@ class _ProviderEditorDialogState extends State<_ProviderEditorDialog> {
             ),
           ],
         ],
+      ),
+    );
+  }
+}
+
+class _DiscoverButton extends StatelessWidget {
+  final bool loading;
+  final bool enabled;
+  final VoidCallback onTap;
+
+  const _DiscoverButton({
+    required this.loading,
+    required this.enabled,
+    required this.onTap,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final active = enabled && !loading;
+    final color = loading
+        ? GColors.amber
+        : (active ? GColors.amber : GColors.muted);
+    return InkWell(
+      key: const Key('provider_discover_btn'),
+      borderRadius: BorderRadius.circular(9),
+      onTap: active ? onTap : null,
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 5),
+        decoration: BoxDecoration(
+          color: loading
+              ? GColors.amber.withValues(alpha: 0.1)
+              : Colors.white.withValues(alpha: active ? 0.045 : 0.02),
+          borderRadius: BorderRadius.circular(9),
+          border: Border.all(
+            color: color.withValues(alpha: active || loading ? 0.36 : 0.14),
+          ),
+        ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            if (loading)
+              const SizedBox(
+                width: 12,
+                height: 12,
+                child: CircularProgressIndicator(
+                  strokeWidth: 2,
+                  color: GColors.amber,
+                ),
+              )
+            else
+              Icon(Icons.radar_rounded, size: 14, color: color),
+            const SizedBox(width: 5),
+            Text(
+              loading ? '扫描中…' : '扫描模型',
+              style: TextStyle(
+                fontSize: 11.5,
+                fontWeight: FontWeight.w600,
+                color: color,
+              ),
+            ),
+          ],
+        ),
       ),
     );
   }

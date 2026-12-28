@@ -359,10 +359,10 @@ json L4Core::ensure_initial_locked() {
     std::string identity = trim(jstr(core, "identity", "Galaxy v0.1"));
     json values = core.value("values", json::array());
     json boundaries = core.value("boundaries", json::array());
-    std::string narrative = "我是 " + utf8_truncate(identity, 60);
-    if (values.is_array() && !values.empty()) narrative += "；珍视：" + utf8_truncate(join(str_vec(values), "、"), 60);
-    if (boundaries.is_array() && !boundaries.empty()) narrative += "；边界：" + utf8_truncate(join(str_vec(boundaries), "、"), 60);
-    narrative = utf8_truncate(narrative, 200);
+    std::string narrative = "我是 " + utf8_truncate(identity, 240);
+    if (values.is_array() && !values.empty()) narrative += "；珍视：" + utf8_truncate(join(str_vec(values), "、"), 240);
+    if (boundaries.is_array() && !boundaries.empty()) narrative += "；边界：" + utf8_truncate(join(str_vec(boundaries), "、"), 240);
+    narrative = utf8_truncate(narrative, 1000);
     std::string now = now_iso();
     auto add = [&](const std::string& key, const std::string& title, const std::string& content) {
         db_.exec("INSERT INTO mm_l4_core(id,section,key,title,content,why,intensity,cues_json,relation_kind,person_ref,"
@@ -393,8 +393,8 @@ json L4Core::core_view() {
     json out = {{"ok", true}, {"enabled", cfg_.core_auto_approval}, {"version", ver},
                 {"core_self", json::array()}, {"people", json::array()}, {"loves", json::array()},
                 {"drives", json::array()}, {"rows", json::array()},
-                {"limits", {{"core_self", 4}, {"people", 5}, {"loves", 8}, {"drives", 5}, {"narrative_chars", 200},
-                            {"people", 5}, {"loves", 8}}},
+                {"limits", {{"core_self", 4}, {"people", 5}, {"loves", 8}, {"drives", 5},
+                            {"core_self_chars", 1000}, {"narrative_chars", 1000}, {"content_chars", 200}}},
                 {"note", "L4 只存灵魂核心（人格/最在意的人/最喜欢的事与物/核心驱动）；知识卡永不进入 L4；自动变更经严格审批链，运行期零用户确认。"}};
     for (const auto& r : rows) {
         json pub = row_to_public(r);
@@ -621,7 +621,7 @@ json L4Core::build_after_row(const json& body, const json& before, std::string& 
         if (key == "identity" || key == "narrative") {
             std::string s = val.is_string() ? trim(val.get<std::string>()) : "";
             if (s.empty()) { err = "content is required"; return json(nullptr); }
-            if (utf8_len(s) > 200) { err = "core_self content exceeds 200 chars"; return json(nullptr); }
+            if (utf8_len(s) > 1000) { err = "core_self content exceeds 1000 chars"; return json(nullptr); }
             json row = before.is_object() ? before : json::object();
             row["section"] = "core_self";
             row["key"] = key;
@@ -640,7 +640,7 @@ json L4Core::build_after_row(const json& body, const json& before, std::string& 
             for (const auto& s : vals) if (seen.insert(s).second) uniq.push_back(s);
             if (uniq.empty()) { err = key + " must be a non-empty string array"; return json(nullptr); }
             std::string content = join(uniq, "；");
-            if (utf8_len(content) > 200) { err = key + " content exceeds 200 chars"; return json(nullptr); }
+            if (utf8_len(content) > 1000) { err = key + " content exceeds 1000 chars"; return json(nullptr); }
             json row = before.is_object() ? before : json::object();
             row["section"] = "core_self";
             row["key"] = key;
@@ -990,11 +990,21 @@ bool L4Core::apply_snapshot(const json& after_snap, const std::string& request_i
     int ver = snapshot_version(after_snap);
     try {
         db_.transaction([&]() {
-            if (is_persona_key(section, key) && !target_value.is_null()) {
+            auto sync_persona = [&](const std::string& pk, const json& pv) {
+                if (!is_persona_key(section, pk) || pv.is_null()) return;
                 std::vector<std::string> ev = str_vec(evidence);
-                json pr = persona_.update("core", key, target_value, "reflection", reason, ev, true, "",
+                json pr = persona_.update("core", pk, pv, "reflection", reason, ev, true, "",
                                           "core_auto_approval");
                 if (jbool(pr, "needs_confirmation", false)) throw std::runtime_error("persona core sync requires confirmation");
+            };
+            if (after_snap.contains("target_values") && after_snap["target_values"].is_object()) {
+                // Batch writes (e.g. initial identity) carry one target_value per
+                // persona-synced key; rollback snapshots use the same shape.
+                for (auto it = after_snap["target_values"].begin(); it != after_snap["target_values"].end(); ++it) {
+                    sync_persona(it.key(), it.value());
+                }
+            } else if (!target_value.is_null()) {
+                sync_persona(key, target_value);
             }
             db_.exec("DELETE FROM mm_l4_core");
             for (const auto& r : rows) {
@@ -1154,8 +1164,8 @@ json L4Core::submit_request(const json& body) {
         if (count >= cap) return reject("section_cap_reached", "hard_gate", {{"cap", cap}}, before_full, before_full, json::array());
     }
     if (kind != "delete" && section == "core_self" && key == "narrative") {
-        if (utf8_len(jstr(after_row, "content", "")) > 200) {
-            return reject("narrative_exceeds_200", "hard_gate", json::object(), before_full, before_full, json::array());
+        if (utf8_len(jstr(after_row, "content", "")) > 1000) {
+            return reject("narrative_exceeds_1000", "hard_gate", json::object(), before_full, before_full, json::array());
         }
     }
     // Hard gate: amplitude (update only).
@@ -1545,16 +1555,16 @@ json L4Core::manual_set(const json& body) {
                                      jstr(body, "rationale", ""));
     if (!refuse.empty()) return json{{"ok", false}, {"error", "safety_refused:" + refuse}};
     if (is_sensitive_text(jstr(after_row, "content", ""))) return json{{"ok", false}, {"error", "sensitive_content_refused"}};
-    if (section == "core_self" && key == "narrative" && utf8_len(jstr(after_row, "content", "")) > 200) {
-        return json{{"ok", false}, {"error", "narrative_exceeds_200"}};
-    }
     if (kind == "create") {
         int count = 0;
         for (const auto& r : rows) if (jstr(r, "section", "") == section) ++count;
         int cap = section == "people" ? 5 : (section == "loves" ? 8 : (section == "drives" ? 5 : 4));
         if (count >= cap) return json{{"ok", false}, {"error", "section_cap_reached"}};
     }
-    if (kind == "update" && !amplitude_ok(before_row, after_row, err)) {
+    // Admin manual edits of core_self (identity/values/boundaries/narrative) are
+    // explicit user intent and audited/rollback-able, so the automatic-chain
+    // amplitude guard does not block them; other sections keep the guard.
+    if (kind == "update" && section != "core_self" && !amplitude_ok(before_row, after_row, err)) {
         return json{{"ok", false}, {"error", err}};
     }
     std::string now = now_iso();
@@ -1628,6 +1638,163 @@ json L4Core::manual_set(const json& body) {
                 {"status", "applied"}, {"final_result", "manual_override"}};
     return json{{"ok", true}, {"applied", true}, {"status", "applied"}, {"request_id", rid}, {"request", req},
                 {"version", cur_ver + 1}, {"needs_confirmation", false}, {"core", core_view()}};
+}
+
+json L4Core::initial_identity(const json& body) {
+    ensure_initial_locked();
+    if (!body.is_object()) return json{{"ok", false}, {"error", "body must be an object"}};
+    static const char* keys[] = {"identity", "values", "boundaries", "narrative"};
+    auto default_title = [](const std::string& k) -> std::string {
+        if (k == "identity") return "人格核心";
+        if (k == "values") return "价值";
+        if (k == "boundaries") return "边界";
+        return "我是谁 / 我最在乎什么";
+    };
+    std::string rationale = trim(jstr(body, "why", jstr(body, "rationale", "")));
+    if (rationale.empty()) rationale = "初始身份设置";
+    if (utf8_len(rationale) > 200) return json{{"ok", false}, {"error", "why exceeds 200 chars"}};
+
+    json provided_json = json::object();  // key -> persona-ready value (string or array)
+    json provided_text = json::object();  // key -> stored content string
+    for (const char* kc : keys) {
+        std::string k = kc;
+        if (!body.contains(k) || body[k].is_null()) continue;
+        const json& v = body[k];
+        std::string content;
+        if (k == "identity" || k == "narrative") {
+            if (!v.is_string()) return json{{"ok", false}, {"error", k + " must be a string"}};
+            content = trim(v.get<std::string>());
+            if (content.empty()) return json{{"ok", false}, {"error", k + " must be non-empty"}};
+            provided_json[k] = content;
+        } else {
+            std::vector<std::string> vals;
+            if (v.is_array()) vals = str_vec(v);
+            else if (v.is_string()) {
+                std::string raw = trim(v.get<std::string>());
+                if (!raw.empty()) vals.push_back(raw);
+            } else {
+                return json{{"ok", false}, {"error", k + " must be a string or string array"}};
+            }
+            std::vector<std::string> uniq;
+            std::set<std::string> seen;
+            for (const auto& s : vals) {
+                std::string t = trim(s);
+                if (!t.empty() && seen.insert(t).second) uniq.push_back(t);
+            }
+            if (uniq.empty()) return json{{"ok", false}, {"error", k + " must contain at least one non-empty value"}};
+            content = join(uniq, "；");
+            provided_json[k] = json(uniq);
+        }
+        if (utf8_len(content) > 1000) return json{{"ok", false}, {"error", k + " content exceeds 1000 chars"}};
+        provided_text[k] = content;
+    }
+    if (provided_text.empty()) {
+        return json{{"ok", false}, {"error", "provide at least one of identity, values, boundaries, narrative"}};
+    }
+
+    // Safety scan across the whole batch before any write (all-or-nothing).
+    std::string combined = rationale;
+    for (auto it = provided_text.begin(); it != provided_text.end(); ++it) combined += " " + it.value().get<std::string>();
+    std::string refuse = scan_safety(combined);
+    if (!refuse.empty()) return json{{"ok", false}, {"error", "safety_refused:" + refuse}};
+    if (is_sensitive_text(combined)) return json{{"ok", false}, {"error", "sensitive_content_refused"}};
+
+    auto rows = rows_all();
+    int cur_ver = core_version_of(rows);
+    std::string now = now_iso();
+    std::string day = world_day();
+    std::string rid = new_id("creq");
+    bool any_create = false;
+
+    // Before snapshot: full rows + persona values for the persona-synced keys
+    // being changed, so rollback restores both L4 rows and persona core.
+    json before_full = snapshot(rows, cur_ver, "core_self", "initial_identity", json(nullptr));
+    json before_tv = json::object();
+    json after_tv = json::object();
+    {
+        json core_before = persona_.get().value("groups", json::object()).value("core", json::object());
+        for (auto it = provided_text.begin(); it != provided_text.end(); ++it) {
+            const std::string k = it.key();
+            if (!is_persona_key("core_self", k)) continue;
+            if (core_before.contains(k)) before_tv[k] = core_before[k];
+            after_tv[k] = provided_json[k];
+        }
+    }
+    if (!before_tv.empty()) before_full["target_values"] = before_tv;
+
+    json after_rows = rows;
+    std::vector<std::string> updated;
+    for (auto it = provided_text.begin(); it != provided_text.end(); ++it) {
+        const std::string k = it.key();
+        const std::string content = it.value().get<std::string>();
+        json existing = find_row(rows, "core_self", k);
+        const bool exists = existing.is_object();
+        if (!exists) {
+            any_create = true;
+            int count = 0;
+            for (const auto& r : rows) if (jstr(r, "section", "") == "core_self") ++count;
+            if (count >= 4) return json{{"ok", false}, {"error", "section_cap_reached"}};
+        }
+        json row = exists ? existing : json::object();
+        row["section"] = "core_self";
+        row["key"] = k;
+        row["title"] = (exists && !jstr(existing, "title", "").empty()) ? jstr(existing, "title", "") : default_title(k);
+        row["content"] = content;
+        row["why"] = rationale;
+        if (!row.contains("intensity") || !row["intensity"].is_number()) row["intensity"] = 0.9;
+        row["id"] = (exists && !jstr(existing, "id", "").empty()) ? jstr(existing, "id", "") : ("l4_" + hash_short("core_self|" + k, 16));
+        row["version"] = cur_ver + 1;
+        row["status"] = "active";
+        row["source"] = "manual_admin";
+        row["confirmed_mode"] = "manual_admin";
+        row["updated_at"] = now;
+        row["created_at"] = exists ? jstr(existing, "created_at", now) : now;
+        if (!row.contains("cues_json") || !row["cues_json"].is_string()) row["cues_json"] = "[]";
+        if (!row.contains("key_memory_ids_json") || !row["key_memory_ids_json"].is_string()) row["key_memory_ids_json"] = "[]";
+        if (!row.contains("evidence_json") || !row["evidence_json"].is_string()) row["evidence_json"] = "[]";
+        if (!row.contains("relation_kind") || !row["relation_kind"].is_string()) row["relation_kind"] = "";
+        if (!row.contains("person_ref") || !row["person_ref"].is_string()) row["person_ref"] = "";
+        bool replaced = false;
+        for (auto& ar : after_rows) {
+            if (jstr(ar, "section", "") == "core_self" && jstr(ar, "key", "") == k) {
+                ar = row;
+                replaced = true;
+                break;
+            }
+        }
+        if (!replaced) after_rows.push_back(row);
+        updated.push_back(k);
+    }
+    std::sort(updated.begin(), updated.end());
+
+    std::vector<json> after_vec;
+    for (const auto& r : after_rows) after_vec.push_back(r);
+    json after_full = snapshot(after_vec, cur_ver + 1, "core_self", "initial_identity", json(nullptr));
+    if (!after_tv.empty()) after_full["target_values"] = after_tv;
+
+    std::string err;
+    if (!apply_snapshot(after_full, rid, "admin_manual", "manual_admin_correction", json::array(), "", "committed", err)) {
+        return json{{"ok", false}, {"error", "manual_apply_failed:" + err}};
+    }
+    const std::string kind = any_create ? "create" : "update";
+    db_.exec("INSERT INTO mm_core_change_requests(id,target_section,target_key,change_kind,before_json,after_json,"
+             "rationale,evidence_json,evidence_score,proposer_agent,proposer_run_id,status,provisional,"
+             "target_core_version,created_at,updated_at,observation_until,final_result) "
+             "VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+             json::array({rid, "core_self", "initial_identity", kind, jdump(before_full), jdump(after_full),
+                          rationale, "[]", 0.0, "admin_manual", json(nullptr), "applied", 0, cur_ver, now, now,
+                          json(nullptr), "manual_override"}));
+    audit(rid, "manual_override", {{"world_day", day}, {"target_section", "core_self"}, {"target_key", "initial_identity"},
+                                   {"change_kind", kind}, {"core_version", cur_ver + 1}, {"updated_keys", updated}}, "admin");
+    emit("l4_core_changed", {{"request_id", rid}, {"target_section", "core_self"}, {"target_key", "initial_identity"},
+                             {"change_kind", kind}, {"version", cur_ver + 1}, {"confirmed_mode", "manual_admin"},
+                             {"world_day", day}, {"updated_keys", updated}});
+    ledger_.record("persona", "core_initial_identity", "core_self.initial_identity", {{"updated_keys", updated}}, "executed",
+                   {{"request_id", rid}, {"version", cur_ver + 1}}, {{"actor", "admin"}}, "", "admin", false);
+    json req = {{"id", rid}, {"target_section", "core_self"}, {"target_key", "initial_identity"}, {"change_kind", kind},
+                {"status", "applied"}, {"final_result", "manual_override"}};
+    return json{{"ok", true}, {"applied", true}, {"status", "applied"}, {"request_id", rid}, {"request", req},
+                {"updated", updated}, {"version", cur_ver + 1}, {"needs_confirmation", false}, {"core", core_view()}};
 }
 
 json L4Core::rollback_request(const json& body, const std::string& actor) {

@@ -1222,6 +1222,12 @@ json PersonHub::core_manual(const json& body) {
     if (!jbool(r, "ok", false)) throw ApiError(400, "bad_request", jstr(r, "error", "invalid manual core set"));
     return r;
 }
+json PersonHub::core_initial_identity(const json& body) {
+    std::lock_guard<std::recursive_mutex> lock(mu_);
+    json r = l4_core_.initial_identity(body);
+    if (!jbool(r, "ok", false)) throw ApiError(400, "bad_request", jstr(r, "error", "invalid initial identity"));
+    return r;
+}
 json PersonHub::core_rollback(const json& body) {
     std::lock_guard<std::recursive_mutex> lock(mu_);
     json r = l4_core_.rollback_request(body, "admin");
@@ -1345,7 +1351,7 @@ json PersonHub::set_phone_screen_state(const json& body) {
 json PersonHub::model_assignments() {
     std::lock_guard<std::recursive_mutex> lock(mu_);
     return json{{"ok", true}, {"assignments", models_.get()},
-                {"agents", ModelBridge::agent_names()},
+                {"agents", ModelBridge::agent_names()}, {"explicit_agents", models_.explicit_agents()},
                 {"note", "模型可由 /api/model-providers 配置直接 Provider 目录（base_url + api_key_env；独立后端默认），或经 DSH Host 桥接（旧模式）。未给某维护 agent 指定模型时使用内置确定性规则；指定后调用所选模型，失败自动回退规则（评审失败则 fail-closed 不放行）。"}};
 }
 
@@ -1373,6 +1379,19 @@ json PersonHub::set_model_providers(const json& body) {
         throw ApiError(400, jstr(out, "code", "bad_request"), jstr(out, "error", "invalid model providers"));
     }
     return out;
+}
+
+json PersonHub::discover_provider_models(const json& body) {
+    // Do not hold the hub mutex across the upstream HTTP probe; the database has
+    // its own lock and this method does not mutate hub state.
+    json r = models_.discover_provider_models(body);
+    if (!jbool(r, "ok", true)) {
+        std::string code = jstr(r, "code", "");
+        if (code == "bad_request" || code == "invalid_api_key" || code == "invalid_base_url") {
+            throw ApiError(400, code, jstr(r, "error", "invalid discover request"));
+        }
+    }
+    return r;
 }
 
 json PersonHub::models_catalog() {
@@ -1404,7 +1423,7 @@ json PersonHub::reset_runtime_data(const json& body) {
     try {
         db_.transaction([&]() {
             for (const char* t : tables) db_.exec(std::string("DELETE FROM ") + t);
-            db_.exec("DELETE FROM env_kv WHERE key NOT IN ('clock','model_assignments','model_assignments_explicit','model_providers')");
+            db_.exec("DELETE FROM env_kv WHERE key NOT IN ('clock','model_assignments','model_assignments_explicit','model_providers','model_provider_keys')");
             db_.exec("UPDATE world_objects SET location='desk', state_json='{\"unread\":0,\"screen\":\"home\",\"app\":\"\",\"screen_lines\":[]}' WHERE id='phone'");
             db_.exec("UPDATE mm_mind_state SET energy=70,focus=65,irritability=20,visual_clarity=85,intoxication=0,"
                      "vision_blur=0,reason='reset',hour_bucket='',version=1");

@@ -33,12 +33,25 @@ Web 产物部署：将 `build/web/` 复制到独立后端 home 的 `ui/` 目录�
 |---|---|---|
 | **用户管理**（核心） | 星图/卡片/列表三视图；节点拖拽定位、滚轮/滑杆/按钮缩放、适应屏幕、双击放大；节点/卡片**拖到分组、标签、星标、置顶、归档桶**批量归类；列表拖拽排序；搜索/平台/分组/标签筛选与排序；多选批量栏+撤销；新建/编辑档案（标签、备注、亲密度、信任度、优先级、标记）；QQ 好友/群/自定义/Web/主用户档案；向 QQ 用户发消息写入统一 Outbox；会话角色分配（`/api/threads/{id}/role`）；布局（视图、节点坐标、排序、筛选）持久化 | `GET/POST /api/users`、`POST /api/users/{id}`、`/api/users/batch`、`POST /api/users/{id}/message`、`GET /api/users/{id}`、`POST /api/threads/{id}/role`、`GET/POST /api/ui/layouts` |
 | **总览** | 可拖拽重排的仪表盘卡片（顺序持久化）：主用户问候与星核摘要、4 项大数字滚动、四服务健康、用户与关系、心智能量、QQ 版本、模型路由、近期事件时间线、快捷入口 | `/api/standalone/status`、`/api/state`、`/api/users`、`/api/events`、`/api/mind`、`/api/model-*`、`/api/ui/layouts` |
-| **记忆与知识** | L1/L2/L3 分层与计数、日切信息；记忆检索（关键词高亮/类型筛选）、新增、遗忘；知识卡片列表/创建/编辑；L4 核心（core_self/people/loves/drives）只读+手动写入；变更审计与回滚 | `/api/memory/*`、`/api/knowledge/*`、`/api/maintenance/core*` |
+| **记忆与知识** | L1/L2/L3 分层与计数、日切信息；记忆检索（关键词高亮/类型筛选）、新增、遗忘；知识卡片列表/创建/编辑；L4 核心（core_self/people/loves/drives）：**核心自我每项最长 1000 字**、长文折叠展开、**「写入初始身份」引导弹窗**（一次设置 身份/价值/边界/叙事，字符计数、预填、原子校验、同步人格 core、审计与回滚）、手动写入、变更审计与回滚 | `/api/memory/*`、`/api/knowledge/*`、`/api/maintenance/core*`（含 `POST /api/maintenance/core/initial-identity`） |
 | **人格与心智** | 9 组人格参数草稿/未保存提示/逐组保存/还原（含依恋风格、防御偏好、核心身份/价值/边界编辑）；提案批准/拒绝、长期角色晋升、版本历史回滚；心智能量环、5 项可调状态、视界模糊、情绪标签/表达、安全边界、小时审查 | `/api/persona*`、`/api/mind*`、`/api/maintenance/mind/set` |
-| **世界与手机** | 房间/时间/天气/位置、身体状态与环境物品、可达物品；实时模拟手机（状态栏、屏幕行、应用网格、未读角标、弹窗、Dock 快捷操作）；手机收件箱与 Outbox 待发；每 5 秒同步 | `/api/environment`、`/api/world`、`/api/phone`、`/api/phone/apps`、`/api/phone/act`、`/api/weather/refresh` |
-| **QQ 桥接** | 官方 QQ 已装/最新版本与更新提示、NeroNet 状态、安全声明（个人 QQ 9 进程只读检测、不注入/不关闭）、下载/安装（QQ 运行时禁用）、**安全待命启动**与**三步确认受控注入**（选/输 PID → 勾选专用 QQ → 逐字输入 `INJECT`）、扫码登录检测与候选窗口、OneBot 配置/状态、QQ 渠道 Outbox、模拟 QQ App | `/gateway/qq/status`、`/qq/qr`、`/ensure`、`/qq/download`、`/qq/install`、`/qq/start`、`/qq/stop`、`/onebot/*` |
-| **模型与代理** | 主模型 Hero、角色路由矩阵（主模型 + 10 个 agent 的 provider::model / 推理强度，只提交改动）、Provider 目录（密钥仅显示配置状态，永不回显）、Bridge 只读说明、独立网关对话测试 | `/api/model-assignments`、`/api/model-providers`、`/api/maintenance/agents`、`/v1/models`、`/api/standalone/chat` |
+| **世界与手机** | 房间/时间/天气/位置、身体状态与环境物品、可达物品；**世界时钟默认跟随本机真实时间推进**（`实时时间` 徽标；`手动设定` 后可用 **「同步现实时间」** 一键回归现实时间；`配置起始` 仅用于确定性回放）；实时模拟手机（状态栏、屏幕行、应用网格、未读角标、弹窗、Dock 快捷操作）；手机收件箱与 Outbox 待发；每 5 秒同步 | `/api/environment`、`/api/world`、`/api/phone`、`/api/phone/apps`、`/api/phone/act`、`/api/weather/refresh`、`POST /api/maintenance/time` |
+| **QQ 桥接** | 官方 QQ 已装/最新版本与更新提示、NeroNet 状态、精简的运行状态（QQ 运行进程数 + PID 列表，不再堆叠安全声明/安全约束卡片）、下载/安装（QQ 运行时禁用）、**安装包就绪下方可展开的「安装包列表」**（版本/大小/来源/时间/SHA-256/校验/当前就绪/最近已安装 + 逐包「安装」按钮，QQ 运行时禁用并提示先退出）、**安全待命启动**与**三步确认受控注入**（选/输 PID → 勾选专用 QQ → 逐字输入 `INJECT`，弹窗保留精简风险确认）、扫码登录检测与候选窗口、OneBot 配置/状态、QQ 渠道 Outbox、模拟 QQ App | `/gateway/qq/status`、`/qq/qq/installers`、`/qq/qq/install`（`installer_id`）、`/qq/qr`、`/ensure`、`/qq/download`、`/qq/start`、`/qq/stop`、`/onebot/*` |
+| **模型与代理** | 主模型 Hero、角色路由矩阵（主模型 + 10 个 agent 的 provider::model / 推理强度，只提交改动）、**「一键设置全部」**（一次选模型 + 思考强度，全部 = 主模型 + 10 代理，或仅未指定代理；预览 + 单请求写入 + 自动重载）、Provider 目录（**直接填写/覆盖 API Key：可写不可读，仅脱敏显示尾 4 位；留空保持、可清除已存密钥；无环境变量/安全声明**；**「扫描模型」** 实时请求 `/models` 并合并去重；旧 `api_key_env` 仅作为隐藏兼容字段保留）、Bridge 只读说明、独立网关对话测试 | `/api/model-assignments`、`/api/model-providers`、`/api/model-providers/discover`、`/api/maintenance/agents`、`/v1/models`、`/api/standalone/chat` |
 | **系统与事件** | 四服务健康与运行计数、实时事件流（4s 自动刷新、topic 过滤、搜索、展开/复制 JSON）、Outbox 队列（手动成功/失败投递、状态筛选）、动作账本、维护看板/经验、维护巡检、危险区重置（双重确认 + 输入 `RESET`） | `/api/events`、`/api/outbox*`、`/api/actions`、`/api/maintenance/*`、`/api/state` |
+
+
+### 本次增强截图（2026-12-28）
+
+| 写入初始身份（最长 1000 字，批量设置 + 原子校验） | 保存后的核心自我（长文折叠 / 展开） |
+|---|---|
+| ![写入初始身份](docs/screenshots/14_l4_initial_identity_dialog.jpg) | ![L4 保存](docs/screenshots/13_l4_saved_long_identity.jpg) |
+| **世界时钟跟随真实时间 + 同步现实时间** | **Provider 编辑：直接填写 API Key + 扫描模型** |
+| ![世界实时时间](docs/screenshots/15_world_live_time.jpg) | ![Provider 编辑](docs/screenshots/16_provider_editor.jpg) |
+| **一键设置全部模型 + 思考强度** | **应用后：主模型 + 10 代理统一路由** |
+| ![一键设置](docs/screenshots/17_models_bulk_dialog.jpg) | ![模型应用](docs/screenshots/18_models_applied.jpg) |
+| **QQ 桥接：精简安全文字 + 安装包列表（逐包安装）** | **用户星图（保持不变）** |
+| ![QQ 安装包列表](docs/screenshots/19_qq_installers.jpg) | ![用户星图](docs/screenshots/01_users_starmap.jpg) |
 
 ### 用户管理交互速查
 
@@ -97,18 +110,19 @@ lib/
 
 | 层级 | 内容 | 结果 |
 |---|---|---|
-| 静态分析 | `dart analyze lib test` | **0 error / 0 warning**（20 条 info：文档/风格提示） |
-| Widget / 组件测试 | `flutter test`：设计组件、`UserProfile` 解析、星座布局确定性、详情面板（合成 + 真实 Hub 抓取 JSON fixture）、星图（选中/空白取消/双击放大/节点拖拽/缩放按钮/滚轮/拖到分组桶）、QQ 注入三步确认门禁与取消 | **8 passed** |
+| 静态分析 | `dart analyze lib test` | **0 error / 0 warning**（21 条 info：文档/风格提示） |
+| Widget / 组件测试 | `flutter test`：设计组件、`UserProfile` 解析、星座布局确定性、详情面板（合成 + 真实 Hub 抓取 JSON fixture）、星图（选中/空白取消/双击放大/节点拖拽/缩放按钮/滚轮/拖到分组桶）、QQ 注入三步确认门禁与取消、QQ 页面（安装包列表/切换/安装成功/待安装/错误/空态/精简运行提示/移除安全文案/1280×720 无溢出）、模型页（一键设置全部 10 代理/仅未指定/预览/错误/重载、Provider 编辑：脱敏状态/留空保持/输入覆盖/清除/扫描成功失败与合并）、纯 payload 构造 | **56 passed**（覆盖 5 个测试文件；`flutter test` 全量） |
 | 真实浏览器 E2E | Playwright + Edge（1600×1000），隔离栈（Hub `18193` + 网关 `18196`）加载新构建 Web，校验后端真实状态并留存截图：基线 7 用户、节点拖拽持久化、搜索、UI 新建用户（名称/分组/标签/备注落库）、卡片拖到「家人」桶、发送消息入 Outbox、双击放大+Esc 关闭、刷新后视图/节点/数据持久化、列表拖拽排序、总览卡片拖拽重排持久化、记忆/知识/人格/心智/世界/QQ 页面加载、全程 0 控制台错误 | **22/22 checks**，截图见 `artifacts/e2e_*.png` |
-| 后端 pytest | 用户目录 6 项（空库主用户、QQ ingress 自动发现、admin 门禁/校验/标签、批量拖拽与排序、Outbox target 对齐 `qq_app.py`、详情/记忆/归档/重置保留）+ 网关 UI/反代 14 项 + 既有回归 | 见 `STANDALONE_ACCEPTANCE.md §8` |
+| 后端 pytest | 用户目录 6 项 + 网关 UI/反代 14 项 + **本轮后端 8 项**（provider 直写/脱敏/保留/清除/非法 key、discover 覆盖 Key 临时性与错误脱敏、直连路由使用已存 Key、通配符 10 代理显式标记、L4 core_self 1000 字与 full prompt、初始身份批量/原子校验/回滚/persona 恢复、世界时钟实时/advance/set/sync_real、config 确定性、旧冻结时钟迁移）+ QQ 安装包 13 项 | 见 `STANDALONE_ACCEPTANCE.md §8/§9` |
 | 构建产物 | Web release（33 MB）、Windows x64 release（`galaxy_ui.exe` + `flutter_windows.dll` + `data/`） | 构建成功；桌面端启动验证窗口标题 `Galaxy Person Hub`、进程响应正常 |
 
 E2E 复现：
 
 ```powershell
 # 隔离栈（不触碰生产 18093-18096），自动种子 7 位用户 / 5 条记忆 / 3 张知识卡 / Outbox
-python galaxy_ui/tool/e2e_stack.py start --seed
-python galaxy_ui/tool/e2e_playwright.py      # 22 checks
+python galaxy_ui/tool/e2e_stack.py start --seed      # 隔离 Hub 18193 + 隔离 QQ 18195(伪安装包) + 网关 18196
+python galaxy_ui/tool/e2e_playwright.py             # 22 checks（用户管理主流程）
+python galaxy_ui/tool/e2e_improvements.py           # 50 checks（本轮 6 项改进）
 python galaxy_ui/tool/e2e_stack.py stop
 ```
 
@@ -120,11 +134,13 @@ python galaxy_ui/tool/e2e_stack.py stop
 
 ## 7. 如实说明的边界（未自动化验证项）
 
-1. **写操作覆盖**：E2E 真实验证了用户新建、标签、分组拖拽、列表排序、Outbox 消息、布局保存；其余写操作（记忆新增/遗忘、KB 编辑、L4 手动写入/回滚、人格保存/回滚、角色晋升、心智保存、模型分配保存、Provider 编辑、维护巡检、Outbox 手动投递、系统重置、QQ 下载/安装/待命/注入）均由后端 pytest 或源码参数核对 + Widget 测试（QQ 注入门禁）覆盖，**未在浏览器 E2E 中逐个点击**；其中 QQ/NeroNet 注入与下载按安全边界未对真实 QQ 执行。
-2. **L1/L2/L3 记忆为空**是正常状态：需要真实对话或日切后产生；页面对空态做了完整说明。
-3. **QQ 扫码登录**：当前个人 QQ 已登录且无登录窗口，按设计不操作个人 QQ，页面显示“未检测到登录窗口/请自行扫码”提示；未做真实扫码绑定。
-4. **Windows 桌面端**：已验证构建、进程启动、窗口标题与响应；受桌面会话限制未自动化截取桌面窗口画面（同一 Dart 代码已由 Web 端 E2E 完整验证）；未做桌面端独立自动化测试。
-5. **响应式**：重点验证 1600×1000 与 1280×720/窄窗布局逻辑；未做手机触控真机验证。
-6. **E2E 文本断言**：Flutter Web CanvasKit 的语义树按需构建，E2E 以 API 状态 + DOM 输入值 + 截图人工审阅 + 关键语义文本共同判定；不以 innerText 作为唯一依据。
-7. **生产 UI 数据较少**（仅主用户）：丰富场景截图来自隔离栈种子数据；生产环境接入 QQ 消息或手动新建联系人后即呈现完整星图。
-8. **性能**：当前星图按 20–50 节点设计；数百节点未做虚拟化/聚类折叠压测。
+1. **写操作覆盖**：浏览器 E2E 真实验证了用户新建、标签、分组拖拽、列表排序、Outbox 消息、布局保存，以及本轮：**写入初始身份**（824 字身份 + 425 字叙事落库、persona 同步、审计请求）、**一键设置全部**（main+10 agents 模型与 high 强度落库）、**Provider 编辑**（新 Key 覆盖保存 + 扫描合并模型 + 清除）、**同步现实时间**、**QQ 安装包列表**与运行中待安装。其余写操作（记忆新增/遗忘、KB 编辑、L4 手动逐条写入/回滚、人格保存/回滚、角色晋升、心智保存、维护巡检、Outbox 手动投递、系统重置、QQ 下载/真实安装/待命/注入）由后端 pytest / Widget 测试 / 源码核对覆盖，未在浏览器中逐个点击；QQ/NeroNet 真实注入、下载与扫码按安全边界未对真实 QQ 执行。
+2. **QQ 安装包点击安装**：本机个人 QQ 正在运行（9–11 个进程），按安全设计任何缓存包安装都会返回 `pending_install` 且不执行安装器；E2E 在隔离 QQ Bridge（独立 `qq-home`，伪安装包）上验证列表、按钮禁用、点击后 `pending_install`、不写 `last_install` 状态，以及 Widget 测试的安装成功/待安装/错误分支。真实静默安装未执行。
+3. **模型扫描**：E2E 用本地临时 OpenAI 兼容 mock（`127.0.0.1:18199/v1/models`）验证 `Authorization: Bearer <新 Key>` 的探测与合并；未向外部真实 Provider 扫描。真实 provider 的 `/models` 行为取决于其 OpenAI 兼容程度；探测失败时界面显示脱敏错误且保留原模型清单。
+4. **L1/L2/L3 记忆为空**是正常状态：需要真实对话或日切后产生；页面对空态做了完整说明。
+5. **QQ 扫码登录**：当前个人 QQ 已登录且无登录窗口，按设计不操作个人 QQ，页面显示“未检测到登录窗口/请自行扫码”提示；未做真实扫码绑定。
+6. **Windows 桌面端**：已重新构建 release 并验证进程启动、窗口标题与响应；受桌面会话限制未自动化截取桌面窗口画面（同一 Dart/Web 代码由浏览器 E2E 验证）；未做桌面端独立自动化测试。
+7. **响应式**：重点验证 1600×1000 与 1280×720/窄窗布局逻辑；未做手机触控真机验证。`AppShell` 页面切换已修复默认居中导致的短页面顶部空白（改为顶部对齐）。
+8. **E2E 文本断言**：Flutter Web CanvasKit 的语义树按需构建；弹窗内主操作按钮（`GradientButton`）不暴露语义节点，E2E 通过弹窗内「取消」按钮的相对位置点击主按钮，并以 Hub API 状态、DOM 输入值、截图人工审阅与语义文本共同判定。
+9. **生产 UI 数据较少**（仅主用户）：丰富场景截图来自隔离栈种子数据；生产环境接入 QQ 消息或手动新建联系人后即呈现完整星图。生产环境中的初始身份/初始快照未被 E2E 改写。
+10. **性能**：当前星图按 20–50 节点设计；数百节点未做虚拟化/聚类折叠压测。

@@ -43,10 +43,15 @@ public:
     bool bridge_enabled() const;
     std::string bridge_base_url() const;
     // Standalone/direct provider catalog (`env_kv model_providers`). Providers
-    // are configured with `base_url` + `api_key_env` (an environment variable
-    // name); literal keys are never stored in the DB or returned by the API.
+    // are configured with `base_url` + `api_key` (write-only literal key stored
+    // in a separate KV entry) and/or legacy `api_key_env`; keys are never
+    // returned by the API (only configured flags + masked tail).
     json model_providers_public() const;
     json set_model_providers(const json& body);
+    // Probe a provider's OpenAI-compatible GET /models (api_key override is used
+    // for this call only; never persisted or echoed). Network I/O; call without
+    // holding the hub mutex.
+    json discover_provider_models(const json& body) const;
     // Route availability / mode for a "<provider>::<model>" route key:
     //   direct provider catalog -> upstream -> legacy DSH bridge.
     bool route_available(const std::string& route_key) const;
@@ -63,6 +68,8 @@ public:
     // entry (wildcard "*" batches do NOT count). Used to gate opt-in LLM stages
     // such as the Manager final sign-off without affecting rule-engine defaults.
     bool agent_explicitly_assigned(const std::string& agent) const;
+    // Per-agent explicit-assignment flags (including agents without a model).
+    json explicit_agents() const;
     std::string agent_model_label(const std::string& agent) const;
 
     // Execute an LLM call for an assigned agent model through the DSH Host bridge.
