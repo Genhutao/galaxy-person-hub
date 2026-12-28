@@ -531,7 +531,7 @@ class _StarMapCanvasState extends State<StarMapCanvas> with TickerProviderStateM
                         padding: const EdgeInsets.fromLTRB(12, 8, 12, 10),
                         decoration: BoxDecoration(
                           borderRadius: BorderRadius.circular(16),
-                          gradient: const LinearGradient(colors: [Color(0xF2131F40), Color(0xF20B1228)]),
+                          gradient: LinearGradient(colors: kDesktopMinimal ? const [Color(0xF2181A1E), Color(0xF2121417)] : const [Color(0xF2131F40), Color(0xF20B1228)]),
                           border: Border.all(color: GColors.cyan.withValues(alpha: 0.45)),
                           boxShadow: [
                             BoxShadow(color: Colors.black.withValues(alpha: 0.5), blurRadius: 26, offset: const Offset(0, 10)),
@@ -770,15 +770,15 @@ class _StarMapPainter extends CustomPainter {
         ..shader = RadialGradient(
           center: const Alignment(-0.2, -0.35),
           radius: 1.35,
-          colors: const [Color(0xFF121E42), Color(0xFF0A1128), Color(0xFF060A17)],
+          colors: kDesktopMinimal ? const [Color(0xFF111316), Color(0xFF0D0F12), Color(0xFF0A0B0D)] : const [Color(0xFF121E42), Color(0xFF0A1128), Color(0xFF060A17)],
           stops: const [0.0, 0.55, 1.0],
         ).createShader(rect),
     );
 
-    // 2. Star specks
+    // 2. Star specks (legacy only; desktop keeps a clean calm canvas)
     final rnd = math.Random(20261228);
     final starPaint = Paint();
-    for (var i = 0; i < 130; i++) {
+    for (var i = 0; i < (kDesktopMinimal ? 0 : 130); i++) {
       final x = rnd.nextDouble() * size.width;
       final y = rnd.nextDouble() * size.height;
       final tw = 0.25 + 0.55 * (0.5 + 0.5 * math.sin(pulse * 2 * math.pi + i * 1.3));
@@ -786,27 +786,29 @@ class _StarMapPainter extends CustomPainter {
       canvas.drawCircle(Offset(x, y), i % 11 == 0 ? 1.5 : 0.95, starPaint);
     }
 
-    // 3. Concentric orbit rings around owner
-    for (final r in [86.0, 150.0, 228.0, 318.0, 420.0]) {
-      final rr = r * scale;
-      if (rr < 20 || rr > size.longestSide * 1.4) continue;
+    // 3. Concentric orbit rings around owner (legacy only)
+    if (!kDesktopMinimal) {
+      for (final r in [86.0, 150.0, 228.0, 318.0, 420.0]) {
+        final rr = r * scale;
+        if (rr < 20 || rr > size.longestSide * 1.4) continue;
+        canvas.drawCircle(
+          ownerScreen,
+          rr,
+          Paint()
+            ..style = PaintingStyle.stroke
+            ..strokeWidth = 1
+            ..color = GColors.cyan.withValues(alpha: 0.055),
+        );
+      }
+      // Owner aura
       canvas.drawCircle(
         ownerScreen,
-        rr,
+        math.max(60.0, 240 * scale),
         Paint()
-          ..style = PaintingStyle.stroke
-          ..strokeWidth = 1
-          ..color = GColors.cyan.withValues(alpha: 0.055),
+          ..shader = RadialGradient(colors: [GColors.cyan.withValues(alpha: 0.10), GColors.violet.withValues(alpha: 0.05), Colors.transparent], stops: const [0.0, 0.5, 1.0])
+              .createShader(Rect.fromCircle(center: ownerScreen, radius: math.max(60.0, 240 * scale))),
       );
     }
-    // Owner aura
-    canvas.drawCircle(
-      ownerScreen,
-      math.max(60.0, 240 * scale),
-      Paint()
-        ..shader = RadialGradient(colors: [GColors.cyan.withValues(alpha: 0.10), GColors.violet.withValues(alpha: 0.05), Colors.transparent], stops: const [0.0, 0.5, 1.0])
-            .createShader(Rect.fromCircle(center: ownerScreen, radius: math.max(60.0, 240 * scale))),
-    );
 
     // 4. Group cluster glows + labels
     final byGroup = <String, List<UserProfile>>{};
@@ -830,19 +832,26 @@ class _StarMapPainter extends CustomPainter {
       }
       final color = GColors.avatarPairs[entry.key.runes.fold<int>(0, (p, c) => (p * 31 + c) & 0x7fffffff) % GColors.avatarPairs.length][0];
       final rad = math.max(60.0, maxDist + 36);
-      canvas.drawCircle(
-        centroid,
-        rad,
-        Paint()
-          ..shader = RadialGradient(colors: [color.withValues(alpha: 0.085), color.withValues(alpha: 0.02), Colors.transparent], stops: const [0.0, 0.55, 1.0])
-              .createShader(Rect.fromCircle(center: centroid, radius: rad)),
-      );
+      if (!kDesktopMinimal) {
+        canvas.drawCircle(
+          centroid,
+          rad,
+          Paint()
+            ..shader = RadialGradient(colors: [color.withValues(alpha: 0.085), color.withValues(alpha: 0.02), Colors.transparent], stops: const [0.0, 0.55, 1.0])
+                .createShader(Rect.fromCircle(center: centroid, radius: rad)),
+        );
+      }
       if (scale > 0.42) {
         _text(
           canvas,
           '${entry.key} · ${members.length}',
-          Offset(centroid.dx, centroid.dy - rad * 0.55),
-          TextStyle(fontSize: 9.5, letterSpacing: 1.2, fontWeight: FontWeight.w700, color: color.withValues(alpha: 0.72)),
+          Offset(centroid.dx, centroid.dy - rad * (kDesktopMinimal ? 0.42 : 0.55)),
+          TextStyle(
+            fontSize: 9.5,
+            letterSpacing: kDesktopMinimal ? 0.6 : 1.2,
+            fontWeight: kDesktopMinimal ? FontWeight.w600 : FontWeight.w700,
+            color: kDesktopMinimal ? const Color(0xFF8A8982).withValues(alpha: 0.72) : color.withValues(alpha: 0.72),
+          ),
           alignCenter: true,
         );
       }
@@ -866,13 +875,17 @@ class _StarMapPainter extends CustomPainter {
         final bow = ((u.profileKey.codeUnits.fold<int>(0, (p, c) => p + c) % 21) - 10) / 10.0 * 0.16;
         final ctrl = a + (b - a) * 0.5 + perp * dist * bow;
         final isSel = u.profileKey == selectedKey || selectedKey == owner.profileKey;
-        final color = GColors.accentFor(u.paletteIndex);
-        final alpha = (0.08 + u.closeness * 0.26 + (isSel ? 0.26 : 0.0)).clamp(0.0, 0.8);
-        final width = (0.7 + u.closeness * 1.3 + (isSel ? 0.9 : 0.0)).clamp(0.6, 3.4);
+        final color = kDesktopMinimal ? (isSel ? GColors.accent : const Color(0xFF8E8D87)) : GColors.accentFor(u.paletteIndex);
+        final alpha = kDesktopMinimal
+            ? (0.055 + u.closeness * 0.13 + (isSel ? 0.30 : 0.0)).clamp(0.0, 0.8)
+            : (0.08 + u.closeness * 0.26 + (isSel ? 0.26 : 0.0)).clamp(0.0, 0.8);
+        final width = kDesktopMinimal
+            ? (0.6 + u.closeness * 0.8 + (isSel ? 0.7 : 0.0)).clamp(0.6, 2.4)
+            : (0.7 + u.closeness * 1.3 + (isSel ? 0.9 : 0.0)).clamp(0.6, 3.4);
         final path = Path()
           ..moveTo(a.dx, a.dy)
           ..quadraticBezierTo(ctrl.dx, ctrl.dy, b.dx, b.dy);
-        if (isSel) {
+        if (isSel && !kDesktopMinimal) {
           canvas.drawPath(
             path,
             Paint()
@@ -891,7 +904,7 @@ class _StarMapPainter extends CustomPainter {
             ..strokeCap = StrokeCap.round
             ..color = color.withValues(alpha: alpha),
         );
-        if (isSel) {
+        if (isSel && !kDesktopMinimal) {
           // Travelling light particles along selected edge.
           for (var k = 0; k < 2; k++) {
             final t = (pulse + k * 0.5 + (u.profileKey.hashCode & 0xff) / 255.0) % 1.0;
@@ -922,38 +935,41 @@ class _StarMapPainter extends CustomPainter {
       final isMulti = multiSelected.contains(u.profileKey);
       final rr = isDragging ? r * 1.12 : (isHover ? r * 1.07 : r);
 
-      // outer glow
-      final glowR = rr * 2.4 + (isSelected ? 14 : 0);
+      // outer glow (desktop: barely-there halo; legacy: neon bloom)
+      final glowR = kDesktopMinimal ? rr * 1.75 + (isSelected ? 6 : 0) : rr * 2.4 + (isSelected ? 14 : 0);
       canvas.drawCircle(
         c,
         glowR,
         Paint()
           ..shader = RadialGradient(colors: [
-            accent.withValues(alpha: isSelected ? 0.42 : (isHover ? 0.32 : 0.18)),
-            accent.withValues(alpha: 0.08),
+            accent.withValues(alpha: kDesktopMinimal ? (isSelected ? 0.20 : (isHover ? 0.14 : 0.055)) : (isSelected ? 0.42 : (isHover ? 0.32 : 0.18))),
+            accent.withValues(alpha: kDesktopMinimal ? 0.03 : 0.08),
             Colors.transparent,
           ], stops: const [0.0, 0.5, 1.0])
               .createShader(Rect.fromCircle(center: c, radius: glowR)),
       );
 
-      // selected pulse rings
+      // selected pulse rings (desktop: one quiet breathing ring)
       if (isSelected) {
-        final pr = rr + 7 + 5 * (0.5 + 0.5 * math.sin(pulse * 2 * math.pi));
+        final breath = 0.5 + 0.5 * math.sin(pulse * 2 * math.pi);
+        if (!kDesktopMinimal) {
+          final pr = rr + 7 + 5 * breath;
+          canvas.drawCircle(
+            c,
+            pr,
+            Paint()
+              ..style = PaintingStyle.stroke
+              ..strokeWidth = 1.6
+              ..color = accent.withValues(alpha: 0.55 + 0.3 * breath),
+          );
+        }
         canvas.drawCircle(
           c,
-          pr,
+          rr + (kDesktopMinimal ? 4.0 + 1.4 * breath : 3.5),
           Paint()
             ..style = PaintingStyle.stroke
-            ..strokeWidth = 1.6
-            ..color = accent.withValues(alpha: 0.55 + 0.3 * (0.5 + 0.5 * math.sin(pulse * 2 * math.pi))),
-        );
-        canvas.drawCircle(
-          c,
-          rr + 3.5,
-          Paint()
-            ..style = PaintingStyle.stroke
-            ..strokeWidth = 2.3
-            ..color = accent,
+            ..strokeWidth = kDesktopMinimal ? 1.6 : 2.3
+            ..color = kDesktopMinimal ? GColors.accent.withValues(alpha: 0.55 + 0.3 * breath) : accent,
         );
       }
 
@@ -995,7 +1011,8 @@ class _StarMapPainter extends CustomPainter {
         c + Offset(-rr * 0.28, -rr * 0.32),
         rr * 0.52,
         Paint()
-          ..shader = RadialGradient(colors: [Colors.white.withValues(alpha: 0.34), Colors.transparent]).createShader(Rect.fromCircle(center: c + Offset(-rr * 0.28, -rr * 0.32), radius: rr * 0.52)),
+          ..shader = RadialGradient(colors: [Colors.white.withValues(alpha: kDesktopMinimal ? 0.14 : 0.34), Colors.transparent])
+              .createShader(Rect.fromCircle(center: c + Offset(-rr * 0.28, -rr * 0.32), radius: rr * 0.52)),
       );
       // rim
       canvas.drawCircle(
@@ -1003,8 +1020,8 @@ class _StarMapPainter extends CustomPainter {
         rr,
         Paint()
           ..style = PaintingStyle.stroke
-          ..strokeWidth = isSelected ? 2.4 : 1.3
-          ..color = Colors.white.withValues(alpha: isSelected ? 0.9 : 0.4),
+          ..strokeWidth = kDesktopMinimal ? (isSelected ? 2.0 : 1.1) : (isSelected ? 2.4 : 1.3)
+          ..color = kDesktopMinimal ? Colors.white.withValues(alpha: isSelected ? 0.86 : 0.26) : Colors.white.withValues(alpha: isSelected ? 0.9 : 0.4),
       );
 
       // initial / glyph
@@ -1021,7 +1038,7 @@ class _StarMapPainter extends CustomPainter {
       // kind badge at bottom-right
       if (u.isGroup) {
         final bp = c + Offset(rr * 0.72, rr * 0.72);
-        canvas.drawCircle(bp, math.max(5.0, rr * 0.30), Paint()..color = const Color(0xFF0B1430));
+        canvas.drawCircle(bp, math.max(5.0, rr * 0.30), Paint()..color = kDesktopMinimal ? const Color(0xFF14161A) : const Color(0xFF0B1430));
         canvas.drawCircle(bp, math.max(5.0, rr * 0.30), Paint()..style = PaintingStyle.stroke..strokeWidth = 1.2..color = GColors.violet);
         _drawGroupGlyph(canvas, bp, math.max(5.0, rr * 0.30) * 0.62, GColors.violet);
       } else if (u.isSelf) {
@@ -1080,13 +1097,13 @@ class _StarMapPainter extends CustomPainter {
         final pillH = tp.height + 8;
         final pillCenter = c + Offset(0, rr + 9 + pillH / 2);
         final pillRect = RRect.fromRectAndRadius(Rect.fromCenter(center: pillCenter, width: pillW, height: pillH), const Radius.circular(8));
-        canvas.drawRRect(pillRect, Paint()..color = const Color(0xB80B1226));
+        canvas.drawRRect(pillRect, Paint()..color = kDesktopMinimal ? const Color(0xE615171B) : const Color(0xB80B1226));
         canvas.drawRRect(
           pillRect,
           Paint()
             ..style = PaintingStyle.stroke
             ..strokeWidth = 1
-            ..color = isSelected ? accent.withValues(alpha: 0.85) : Colors.white.withValues(alpha: 0.10),
+            ..color = isSelected ? (kDesktopMinimal ? GColors.accent.withValues(alpha: 0.38) : accent.withValues(alpha: 0.85)) : Colors.white.withValues(alpha: kDesktopMinimal ? 0.08 : 0.10),
         );
         tp.paint(canvas, pillCenter - Offset(tp.width / 2, tp.height / 2));
       }

@@ -270,6 +270,35 @@ class _WorldViewState extends State<WorldView> {
   }
 
   Widget _buildHeader({required bool online}) {
+    if (kDesktopMinimal) {
+      return MinimalPageHeader(
+        title: '世界与手机',
+        subtitle: '实时环境、身体状态、AI 描绘的世界叙事与只读模拟手机',
+        trailing: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Column(
+              crossAxisAlignment: CrossAxisAlignment.end,
+              children: [
+                Text(online ? '每 5 秒同步' : '同步中断',
+                    style: TextStyle(fontSize: 10.5, fontWeight: FontWeight.w600, color: online ? GColors.textSoft : GColors.amber)),
+                const SizedBox(height: 1),
+                Text(_updatedAt == null ? '尚未同步' : '更新 ${_fmtWhen(_updatedAt!.toIso8601String())}',
+                    style: const TextStyle(fontSize: 10.2, color: GColors.muted)),
+              ],
+            ),
+            const SizedBox(width: 8),
+            MinimalIconButton(
+              key: const Key('world_refresh_btn'),
+              icon: Icons.refresh_rounded,
+              tooltip: '刷新世界与手机数据',
+              loading: _refreshing,
+              onTap: _refreshing ? null : () => _load(manual: true),
+            ),
+          ],
+        ),
+      );
+    }
     return Row(
       children: [
         Container(
@@ -488,25 +517,29 @@ class _WorldViewState extends State<WorldView> {
               width: 52,
               height: 52,
               decoration: BoxDecoration(
-                borderRadius: BorderRadius.circular(16),
-                gradient: LinearGradient(
-                  begin: Alignment.topLeft,
-                  end: Alignment.bottomRight,
-                  colors: [
-                    GColors.mint.withValues(alpha: 0.32),
-                    GColors.cyan.withValues(alpha: 0.12),
-                  ],
-                ),
-                border: Border.all(color: GColors.mint.withValues(alpha: 0.42)),
-                boxShadow: [
-                  BoxShadow(
-                    color: GColors.mint.withValues(alpha: 0.2),
-                    blurRadius: 20,
-                    offset: const Offset(0, 5),
-                  ),
-                ],
+                borderRadius: BorderRadius.circular(kDesktopMinimal ? 14 : 16),
+                gradient: kDesktopMinimal
+                    ? const LinearGradient(begin: Alignment.topLeft, end: Alignment.bottomRight, colors: [Color(0xFF1D2328), Color(0xFF15181C)])
+                    : LinearGradient(
+                        begin: Alignment.topLeft,
+                        end: Alignment.bottomRight,
+                        colors: [
+                          GColors.mint.withValues(alpha: 0.32),
+                          GColors.cyan.withValues(alpha: 0.12),
+                        ],
+                      ),
+                border: Border.all(color: GColors.mint.withValues(alpha: kDesktopMinimal ? 0.18 : 0.42)),
+                boxShadow: kDesktopMinimal
+                    ? null
+                    : [
+                        BoxShadow(
+                          color: GColors.mint.withValues(alpha: 0.2),
+                          blurRadius: 20,
+                          offset: const Offset(0, 5),
+                        ),
+                      ],
               ),
-              child: Icon(_sceneIcon(loc), color: GColors.mint, size: 25),
+              child: Icon(_sceneIcon(loc), color: kDesktopMinimal ? GColors.accent : GColors.mint, size: kDesktopMinimal ? 23 : 25),
             ),
             const SizedBox(width: 12),
             Expanded(
@@ -689,27 +722,34 @@ class _WorldViewState extends State<WorldView> {
 
     return Container(
       padding: const EdgeInsets.all(20),
-      decoration: BoxDecoration(
-        borderRadius: BorderRadius.circular(22),
-        gradient: const LinearGradient(
-          begin: Alignment.topLeft,
-          end: Alignment.bottomRight,
-          colors: [Color(0xFF0D2B33), Color(0xFF0E1E3D), Color(0xFF0B1128)],
-        ),
-        border: Border.all(color: GColors.mint.withValues(alpha: 0.28)),
-        boxShadow: [
-          BoxShadow(
-            color: Colors.black.withValues(alpha: 0.28),
-            blurRadius: 26,
-            offset: const Offset(0, 12),
-          ),
-          BoxShadow(
-            color: GColors.mint.withValues(alpha: 0.1),
-            blurRadius: 36,
-            offset: const Offset(0, 8),
-          ),
-        ],
-      ),
+      decoration: kDesktopMinimal
+          ? BoxDecoration(
+              borderRadius: BorderRadius.circular(16),
+              gradient: const LinearGradient(begin: Alignment.topLeft, end: Alignment.bottomRight, colors: [Color(0xFF16181C), Color(0xFF111316)]),
+              border: Border.all(color: const Color(0x12FFFFFF)),
+              boxShadow: [BoxShadow(color: Colors.black.withValues(alpha: 0.28), blurRadius: 24, offset: const Offset(0, 10))],
+            )
+          : BoxDecoration(
+              borderRadius: BorderRadius.circular(22),
+              gradient: const LinearGradient(
+                begin: Alignment.topLeft,
+                end: Alignment.bottomRight,
+                colors: [Color(0xFF0D2B33), Color(0xFF0E1E3D), Color(0xFF0B1128)],
+              ),
+              border: Border.all(color: GColors.mint.withValues(alpha: 0.28)),
+              boxShadow: [
+                BoxShadow(
+                  color: Colors.black.withValues(alpha: 0.28),
+                  blurRadius: 26,
+                  offset: const Offset(0, 12),
+                ),
+                BoxShadow(
+                  color: GColors.mint.withValues(alpha: 0.1),
+                  blurRadius: 36,
+                  offset: const Offset(0, 8),
+                ),
+              ],
+            ),
       child: LayoutBuilder(
         builder: (context, c) {
           final wideHero = c.maxWidth >= 780;
@@ -934,6 +974,7 @@ class _WorldViewState extends State<WorldView> {
             subtitle: 'AI 描绘的模拟环境 + 程序状态 + 工具引用 = 发送给主 AI 的周围世界总信息',
             icon: Icons.auto_awesome_rounded,
             accent: accent,
+            trailing: kDesktopMinimal ? _PulseDot(color: accent) : null,
           ),
           const SizedBox(height: 8),
           Wrap(
@@ -975,18 +1016,37 @@ class _WorldViewState extends State<WorldView> {
             width: double.infinity,
             padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
             decoration: BoxDecoration(
-              color: accent.withValues(alpha: 0.07),
-              borderRadius: BorderRadius.circular(10),
-              border: Border.all(color: accent.withValues(alpha: 0.22)),
+              color: kDesktopMinimal ? const Color(0xFF15171B) : accent.withValues(alpha: 0.07),
+              borderRadius: BorderRadius.circular(kDesktopMinimal ? 11 : 10),
+              border: Border.all(color: kDesktopMinimal ? const Color(0x12FFFFFF) : accent.withValues(alpha: 0.22)),
             ),
-            child: Text(
-              text,
-              key: const Key('world_narrative_text'),
-              style: const TextStyle(
-                fontSize: 13.5,
-                height: 1.6,
-                color: GColors.text,
-                fontWeight: FontWeight.w500,
+            child: AnimatedSwitcher(
+              duration: const Duration(milliseconds: 480),
+              switchInCurve: Curves.easeOutCubic,
+              switchOutCurve: Curves.easeInCubic,
+              layoutBuilder: (currentChild, previousChildren) => Stack(
+                alignment: Alignment.centerLeft,
+                children: [
+                  ...previousChildren,
+                  if (currentChild != null) currentChild,
+                ],
+              ),
+              transitionBuilder: (child, animation) => FadeTransition(
+                opacity: animation,
+                child: SlideTransition(
+                  position: Tween<Offset>(begin: const Offset(0, 0.04), end: Offset.zero).animate(animation),
+                  child: child,
+                ),
+              ),
+              child: Text(
+                text,
+                key: ValueKey('world_narrative_text_${text.hashCode}_$mode'),
+                style: const TextStyle(
+                  fontSize: 13.5,
+                  height: 1.65,
+                  color: GColors.text,
+                  fontWeight: FontWeight.w500,
+                ),
               ),
             ),
           ),
@@ -1001,12 +1061,18 @@ class _WorldViewState extends State<WorldView> {
               ),
             ),
             const SizedBox(height: 6),
-            Wrap(
-              spacing: 7,
-              runSpacing: 7,
-              children: [
-                for (final r in refs.take(8)) _refChip(r),
-              ],
+            AnimatedSwitcher(
+              duration: const Duration(milliseconds: 380),
+              switchInCurve: Curves.easeOutCubic,
+              switchOutCurve: Curves.easeInCubic,
+              child: Wrap(
+                key: ValueKey('refs_${refs.take(8).map((r) => '${asStr(r['id'])}:${asStr(r['content']).hashCode}').join('|').hashCode}'),
+                spacing: 7,
+                runSpacing: 7,
+                children: [
+                  for (final r in refs.take(8)) _refChip(r),
+                ],
+              ),
             ),
           ],
         ],
@@ -1042,6 +1108,32 @@ class _WorldViewState extends State<WorldView> {
           : (results.isNotEmpty ? results.take(3).join(' / ') : asStr(r['excerpt']));
       icon = Icons.link_rounded;
       color = GColors.cyan;
+    }
+    if (kDesktopMinimal) {
+      return Container(
+        constraints: const BoxConstraints(maxWidth: 760),
+        padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 5.5),
+        decoration: BoxDecoration(
+          color: const Color(0xFF15171B),
+          borderRadius: BorderRadius.circular(8),
+          border: Border.all(color: const Color(0x10FFFFFF)),
+        ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(icon, size: 12.5, color: kind == 'message' ? GColors.accent : GColors.muted),
+            const SizedBox(width: 5),
+            Flexible(
+              child: Text(
+                '$label：$body',
+                maxLines: 2,
+                overflow: TextOverflow.ellipsis,
+                style: const TextStyle(fontSize: 11.1, color: GColors.textSoft, height: 1.38),
+              ),
+            ),
+          ],
+        ),
+      );
     }
     return Container(
       constraints: const BoxConstraints(maxWidth: 760),

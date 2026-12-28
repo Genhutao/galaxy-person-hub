@@ -451,7 +451,7 @@ class _BulkModelDropdown extends StatelessWidget {
       height: 40,
       padding: const EdgeInsets.symmetric(horizontal: 10),
       decoration: BoxDecoration(
-        color: const Color(0xFF101A36).withValues(alpha: 0.9),
+        color: (kDesktopMinimal ? const Color(0xFF17191D) : const Color(0xFF101A36)).withValues(alpha: 0.9),
         borderRadius: BorderRadius.circular(10),
         border: Border.all(
           color: selected.isEmpty
@@ -465,7 +465,7 @@ class _BulkModelDropdown extends StatelessWidget {
           value: selected,
           isExpanded: true,
           isDense: true,
-          dropdownColor: const Color(0xFF101A36),
+          dropdownColor: kDesktopMinimal ? const Color(0xFF17191D) : const Color(0xFF101A36),
           borderRadius: BorderRadius.circular(12),
           menuMaxHeight: 320,
           icon: Icon(
@@ -602,7 +602,7 @@ class _BulkEffortDropdown extends StatelessWidget {
       height: 40,
       padding: const EdgeInsets.only(left: 9, right: 2),
       decoration: BoxDecoration(
-        color: const Color(0xFF101A36).withValues(alpha: 0.9),
+        color: (kDesktopMinimal ? const Color(0xFF17191D) : const Color(0xFF101A36)).withValues(alpha: 0.9),
         borderRadius: BorderRadius.circular(10),
         border: Border.all(color: Colors.white.withValues(alpha: 0.1)),
       ),
@@ -612,7 +612,7 @@ class _BulkEffortDropdown extends StatelessWidget {
           value: selected,
           isExpanded: true,
           isDense: true,
-          dropdownColor: const Color(0xFF101A36),
+          dropdownColor: kDesktopMinimal ? const Color(0xFF17191D) : const Color(0xFF101A36),
           borderRadius: BorderRadius.circular(12),
           icon: const Icon(
             Icons.expand_more_rounded,

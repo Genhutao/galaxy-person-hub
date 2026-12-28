@@ -853,6 +853,35 @@ class _QqBridgeViewState extends State<QqBridgeView> {
   }
 
   Widget _buildHeader({required bool online}) {
+    if (kDesktopMinimal) {
+      return MinimalPageHeader(
+        title: 'QQ 桥接',
+        subtitle: '官方 QQ / NeroNet · 安装包、安全待命与受控注入',
+        trailing: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Column(
+              crossAxisAlignment: CrossAxisAlignment.end,
+              children: [
+                Text(online ? '每 4 秒同步' : '同步中断',
+                    style: TextStyle(fontSize: 10.5, fontWeight: FontWeight.w600, color: online ? GColors.textSoft : GColors.amber)),
+                const SizedBox(height: 1),
+                Text(_updatedAt == null ? '尚未同步' : '更新 ${_fmtWhen(_updatedAt!.toIso8601String())}',
+                    style: const TextStyle(fontSize: 10.2, color: GColors.muted)),
+              ],
+            ),
+            const SizedBox(width: 8),
+            MinimalIconButton(
+              key: const Key('qq_refresh_btn'),
+              icon: Icons.refresh_rounded,
+              tooltip: '刷新 QQ 桥接状态（GET /status 等）',
+              loading: _refreshing,
+              onTap: _refreshing ? null : () => _load(manual: true),
+            ),
+          ],
+        ),
+      );
+    }
     return Row(
       children: [
         Container(
@@ -1018,27 +1047,34 @@ class _QqBridgeViewState extends State<QqBridgeView> {
     final instVer = asStr(qq['installed_version'], asStr(qq['version'], ''));
     return Container(
       padding: const EdgeInsets.all(20),
-      decoration: BoxDecoration(
-        borderRadius: BorderRadius.circular(22),
-        gradient: const LinearGradient(
-          begin: Alignment.topLeft,
-          end: Alignment.bottomRight,
-          colors: [Color(0xFF0C2440), Color(0xFF101B3C), Color(0xFF1A152B)],
-        ),
-        border: Border.all(color: GColors.sky.withValues(alpha: 0.3)),
-        boxShadow: [
-          BoxShadow(
-            color: Colors.black.withValues(alpha: 0.28),
-            blurRadius: 26,
-            offset: const Offset(0, 12),
-          ),
-          BoxShadow(
-            color: GColors.sky.withValues(alpha: 0.1),
-            blurRadius: 36,
-            offset: const Offset(0, 8),
-          ),
-        ],
-      ),
+      decoration: kDesktopMinimal
+          ? BoxDecoration(
+              borderRadius: BorderRadius.circular(16),
+              gradient: const LinearGradient(begin: Alignment.topLeft, end: Alignment.bottomRight, colors: [Color(0xFF16181C), Color(0xFF111316)]),
+              border: Border.all(color: const Color(0x12FFFFFF)),
+              boxShadow: [BoxShadow(color: Colors.black.withValues(alpha: 0.28), blurRadius: 24, offset: const Offset(0, 10))],
+            )
+          : BoxDecoration(
+              borderRadius: BorderRadius.circular(22),
+              gradient: const LinearGradient(
+                begin: Alignment.topLeft,
+                end: Alignment.bottomRight,
+                colors: [Color(0xFF0C2440), Color(0xFF101B3C), Color(0xFF1A152B)],
+              ),
+              border: Border.all(color: GColors.sky.withValues(alpha: 0.3)),
+              boxShadow: [
+                BoxShadow(
+                  color: Colors.black.withValues(alpha: 0.28),
+                  blurRadius: 26,
+                  offset: const Offset(0, 12),
+                ),
+                BoxShadow(
+                  color: GColors.sky.withValues(alpha: 0.1),
+                  blurRadius: 36,
+                  offset: const Offset(0, 8),
+                ),
+              ],
+            ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
@@ -1049,31 +1085,29 @@ class _QqBridgeViewState extends State<QqBridgeView> {
                 width: 48,
                 height: 48,
                 decoration: BoxDecoration(
-                  borderRadius: BorderRadius.circular(15),
-                  gradient: LinearGradient(
-                    begin: Alignment.topLeft,
-                    end: Alignment.bottomRight,
-                    colors: [
-                      GColors.sky.withValues(alpha: 0.3),
-                      GColors.amber.withValues(alpha: 0.12),
-                    ],
-                  ),
-                  border: Border.all(
-                    color: GColors.sky.withValues(alpha: 0.42),
-                  ),
-                  boxShadow: [
-                    BoxShadow(
-                      color: GColors.sky.withValues(alpha: 0.2),
-                      blurRadius: 20,
-                      offset: const Offset(0, 5),
-                    ),
-                  ],
+                  borderRadius: BorderRadius.circular(kDesktopMinimal ? 14 : 15),
+                  gradient: kDesktopMinimal
+                      ? const LinearGradient(begin: Alignment.topLeft, end: Alignment.bottomRight, colors: [Color(0xFF1D2328), Color(0xFF15181C)])
+                      : LinearGradient(
+                          begin: Alignment.topLeft,
+                          end: Alignment.bottomRight,
+                          colors: [
+                            GColors.sky.withValues(alpha: 0.3),
+                            GColors.amber.withValues(alpha: 0.12),
+                          ],
+                        ),
+                  border: Border.all(color: GColors.sky.withValues(alpha: kDesktopMinimal ? 0.16 : 0.42)),
+                  boxShadow: kDesktopMinimal
+                      ? null
+                      : [
+                          BoxShadow(
+                            color: GColors.sky.withValues(alpha: 0.2),
+                            blurRadius: 20,
+                            offset: const Offset(0, 5),
+                          ),
+                        ],
                 ),
-                child: const Icon(
-                  Icons.shield_rounded,
-                  color: GColors.sky,
-                  size: 24,
-                ),
+                child: Icon(Icons.shield_rounded, color: kDesktopMinimal ? GColors.accent : GColors.sky, size: 23),
               ),
               const SizedBox(width: 12),
               Expanded(
@@ -3761,6 +3795,39 @@ class _VersionCompare extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    if (kDesktopMinimal) {
+      return Row(
+        crossAxisAlignment: CrossAxisAlignment.center,
+        children: [
+          Expanded(
+            child: _VersionBox(
+              label: leftLabel,
+              value: leftValue,
+              sub: leftSub,
+              color: GColors.text,
+              accent: GColors.muted,
+              borderColor: const Color(0x10FFFFFF),
+              background: const Color(0xFF15171B),
+            ),
+          ),
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 8),
+            child: Icon(highlight ? Icons.arrow_forward_rounded : Icons.sync_alt_rounded, size: 16, color: highlight ? GColors.accent : GColors.muted),
+          ),
+          Expanded(
+            child: _VersionBox(
+              label: rightLabel,
+              value: rightValue,
+              sub: rightSub,
+              color: highlight ? GColors.accent : GColors.text,
+              accent: highlight ? GColors.accent : GColors.muted,
+              borderColor: highlight ? GColors.accent.withValues(alpha: 0.24) : const Color(0x10FFFFFF),
+              background: const Color(0xFF15171B),
+            ),
+          ),
+        ],
+      );
+    }
     return Row(
       crossAxisAlignment: CrossAxisAlignment.center,
       children: [

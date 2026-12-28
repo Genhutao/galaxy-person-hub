@@ -658,6 +658,33 @@ class _ModelsViewState extends State<ModelsView> {
 
   Widget _buildHeader(BuildContext context, AppController app) {
     final dirty = _dirtyCount;
+    if (kDesktopMinimal) {
+      return MinimalPageHeader(
+        title: '模型与代理',
+        subtitle: '模型路由矩阵、Provider 目录与对话测试',
+        trailing: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            GradientButton(
+              key: const Key('models_refresh'),
+              label: _refreshing ? '刷新中…' : '刷新',
+              icon: Icons.refresh_rounded,
+              compact: true,
+              onPressed: _refreshing ? null : () => _load(notify: true),
+            ),
+            const SizedBox(width: 8),
+            GradientButton(
+              key: const Key('models_save'),
+              label: _saving ? '保存中…' : (dirty > 0 ? '保存路由 ($dirty)' : '保存路由'),
+              icon: Icons.save_rounded,
+              primary: true,
+              compact: true,
+              onPressed: _saving ? null : () => _saveRouting,
+            ),
+          ],
+        ),
+      );
+    }
     return Row(
       children: [
         Container(
@@ -833,49 +860,57 @@ class _ModelsViewState extends State<ModelsView> {
     final routeKey = key.isEmpty ? '未指定主模型' : key;
 
     return Container(
-      decoration: BoxDecoration(
-        borderRadius: BorderRadius.circular(22),
-        gradient: LinearGradient(
-          begin: Alignment.topLeft,
-          end: Alignment.bottomRight,
-          colors: [
-            GColors.amber.withValues(alpha: 0.15),
-            const Color(0xFF17182B),
-            const Color(0xB30E1730),
-          ],
-        ),
-        border: Border.all(color: GColors.amber.withValues(alpha: 0.3)),
-        boxShadow: [
-          BoxShadow(
-            color: GColors.amber.withValues(alpha: 0.1),
-            blurRadius: 26,
-            offset: const Offset(0, 10),
-          ),
-        ],
-      ),
+      decoration: kDesktopMinimal
+          ? BoxDecoration(
+              borderRadius: BorderRadius.circular(16),
+              gradient: const LinearGradient(begin: Alignment.topLeft, end: Alignment.bottomRight, colors: [Color(0xFF16181C), Color(0xFF111316)]),
+              border: Border.all(color: const Color(0x12FFFFFF)),
+              boxShadow: [BoxShadow(color: Colors.black.withValues(alpha: 0.28), blurRadius: 24, offset: const Offset(0, 10))],
+            )
+          : BoxDecoration(
+              borderRadius: BorderRadius.circular(22),
+              gradient: LinearGradient(
+                begin: Alignment.topLeft,
+                end: Alignment.bottomRight,
+                colors: [
+                  GColors.amber.withValues(alpha: 0.15),
+                  kDesktopMinimal ? const Color(0xFF17191D) : const Color(0xFF17182B),
+                  kDesktopMinimal ? const Color(0xCC111316) : const Color(0xB30E1730),
+                ],
+              ),
+              border: Border.all(color: GColors.amber.withValues(alpha: 0.3)),
+              boxShadow: [
+                BoxShadow(
+                  color: GColors.amber.withValues(alpha: 0.1),
+                  blurRadius: 26,
+                  offset: const Offset(0, 10),
+                ),
+              ],
+            ),
       child: ClipRRect(
-        borderRadius: BorderRadius.circular(22),
+        borderRadius: BorderRadius.circular(kDesktopMinimal ? 16 : 22),
         child: Stack(
           children: [
-            Positioned(
-              right: -60,
-              top: -80,
-              child: IgnorePointer(
-                child: Container(
-                  width: 260,
-                  height: 260,
-                  decoration: BoxDecoration(
-                    shape: BoxShape.circle,
-                    gradient: RadialGradient(
-                      colors: [
-                        GColors.amber.withValues(alpha: 0.26),
-                        GColors.amber.withValues(alpha: 0.0),
-                      ],
+            if (!kDesktopMinimal)
+              Positioned(
+                right: -60,
+                top: -80,
+                child: IgnorePointer(
+                  child: Container(
+                    width: 260,
+                    height: 260,
+                    decoration: BoxDecoration(
+                      shape: BoxShape.circle,
+                      gradient: RadialGradient(
+                        colors: [
+                          GColors.amber.withValues(alpha: 0.26),
+                          GColors.amber.withValues(alpha: 0.0),
+                        ],
+                      ),
                     ),
                   ),
                 ),
               ),
-            ),
             Padding(
               padding: const EdgeInsets.fromLTRB(18, 16, 18, 16),
               child: Column(
@@ -1793,7 +1828,7 @@ class _SectionPanel extends StatelessWidget {
         gradient: const LinearGradient(
           begin: Alignment.topLeft,
           end: Alignment.bottomRight,
-          colors: [Color(0x16FFFFFF), Color(0xA60D1730)],
+          colors: kDesktopMinimal ? const [Color(0x10FFFFFF), Color(0xCC121418)] : const [Color(0x16FFFFFF), Color(0xA60D1730)],
         ),
         border: Border.all(color: Colors.white.withValues(alpha: 0.08)),
         boxShadow: [
@@ -1810,15 +1845,21 @@ class _SectionPanel extends StatelessWidget {
           Row(
             crossAxisAlignment: CrossAxisAlignment.center,
             children: [
-              Container(
-                padding: const EdgeInsets.all(8),
-                decoration: BoxDecoration(
-                  color: accent.withValues(alpha: 0.13),
-                  borderRadius: BorderRadius.circular(11),
-                  border: Border.all(color: accent.withValues(alpha: 0.3)),
+              if (kDesktopMinimal)
+                Padding(
+                  padding: const EdgeInsets.only(right: 2),
+                  child: Icon(icon, size: 17, color: const Color(0xFFA9A8A1)),
+                )
+              else
+                Container(
+                  padding: const EdgeInsets.all(8),
+                  decoration: BoxDecoration(
+                    color: accent.withValues(alpha: 0.13),
+                    borderRadius: BorderRadius.circular(11),
+                    border: Border.all(color: accent.withValues(alpha: 0.3)),
+                  ),
+                  child: Icon(icon, size: 17, color: accent),
                 ),
-                child: Icon(icon, size: 17, color: accent),
-              ),
               const SizedBox(width: 10),
               Expanded(
                 child: Column(
@@ -2313,7 +2354,7 @@ class _RouteDropdown extends StatelessWidget {
       height: 38,
       padding: const EdgeInsets.symmetric(horizontal: 9),
       decoration: BoxDecoration(
-        color: const Color(0xFF101A36).withValues(alpha: 0.9),
+        color: (kDesktopMinimal ? const Color(0xFF17191D) : const Color(0xFF101A36)).withValues(alpha: 0.9),
         borderRadius: BorderRadius.circular(10),
         border: Border.all(
           color: value.isEmpty
@@ -2327,7 +2368,7 @@ class _RouteDropdown extends StatelessWidget {
           value: selected,
           isExpanded: true,
           isDense: true,
-          dropdownColor: const Color(0xFF101A36),
+          dropdownColor: kDesktopMinimal ? const Color(0xFF17191D) : const Color(0xFF101A36),
           borderRadius: BorderRadius.circular(12),
           menuMaxHeight: 360,
           icon: Icon(
@@ -2465,7 +2506,7 @@ class _EffortDropdown extends StatelessWidget {
       height: 38,
       padding: const EdgeInsets.only(left: 8, right: 2),
       decoration: BoxDecoration(
-        color: const Color(0xFF101A36).withValues(alpha: 0.9),
+        color: (kDesktopMinimal ? const Color(0xFF17191D) : const Color(0xFF101A36)).withValues(alpha: 0.9),
         borderRadius: BorderRadius.circular(10),
         border: Border.all(color: Colors.white.withValues(alpha: 0.1)),
       ),
@@ -2475,7 +2516,7 @@ class _EffortDropdown extends StatelessWidget {
           value: value,
           isExpanded: true,
           isDense: true,
-          dropdownColor: const Color(0xFF101A36),
+          dropdownColor: kDesktopMinimal ? const Color(0xFF17191D) : const Color(0xFF101A36),
           borderRadius: BorderRadius.circular(12),
           icon: const Icon(
             Icons.expand_more_rounded,

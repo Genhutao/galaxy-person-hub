@@ -2,7 +2,11 @@ import 'dart:ui';
 import 'package:material_ui/material_ui.dart';
 import 'package:galaxy_ui/ui/core/theme/galaxy_theme.dart';
 
-/// Glassmorphic panel with optional neon gradient border and hover glow.
+/// Surface card with optional accent selection and hover lift.
+///
+/// - Desktop minimal: flat warm-graphite surface, hairline border, soft shadow,
+///   gentle hover lift + shadow bloom.
+/// - Legacy web: glassmorphism with neon gradient border / glow (unchanged).
 class GlassCard extends StatefulWidget {
   final Widget child;
   final double borderRadius;
@@ -38,6 +42,64 @@ class _GlassCardState extends State<GlassCard> {
 
   @override
   Widget build(BuildContext context) {
+    if (kDesktopMinimal) return _buildMinimal();
+    return _buildLegacy();
+  }
+
+  Widget _buildMinimal() {
+    final accent = widget.accent ?? GColors.accent;
+    final hover = _hover && widget.hoverLift;
+    final interactive = widget.onTap != null || widget.onDoubleTap != null;
+    final radius = BorderRadius.circular(widget.borderRadius);
+    final selected = widget.selected;
+
+    Widget content = AnimatedContainer(
+      duration: const Duration(milliseconds: 240),
+      curve: Curves.easeOutCubic,
+      padding: widget.padding,
+      decoration: BoxDecoration(
+        borderRadius: radius,
+        color: selected ? Color.lerp(GColors.panel, accent, 0.07) : Color.lerp(GColors.panel, Colors.white, hover ? 0.022 : 0.0),
+        border: Border.all(
+          color: selected ? accent.withValues(alpha: 0.34) : Colors.white.withValues(alpha: hover ? 0.13 : 0.065),
+          width: 1,
+        ),
+        boxShadow: [
+          BoxShadow(
+            color: Colors.black.withValues(alpha: hover ? 0.42 : 0.30),
+            blurRadius: hover ? 34 : 22,
+            offset: Offset(0, hover ? 16 : 10),
+          ),
+          if (selected) BoxShadow(color: accent.withValues(alpha: 0.07), blurRadius: 26, offset: const Offset(0, 8)),
+        ],
+      ),
+      child: widget.child,
+    );
+
+    Widget result = MouseRegion(
+      cursor: interactive ? SystemMouseCursors.click : SystemMouseCursors.basic,
+      onEnter: (_) => setState(() => _hover = true),
+      onExit: (_) => setState(() => _hover = false),
+      child: AnimatedSlide(
+        duration: const Duration(milliseconds: 240),
+        curve: Curves.easeOutCubic,
+        offset: hover && interactive ? const Offset(0, -0.012) : Offset.zero,
+        child: content,
+      ),
+    );
+
+    if (interactive) {
+      result = GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTap: widget.onTap,
+        onDoubleTap: widget.onDoubleTap,
+        child: result,
+      );
+    }
+    return Semantics(label: widget.semanticLabel, button: widget.onTap != null, child: result);
+  }
+
+  Widget _buildLegacy() {
     final accent = widget.accent ?? GColors.cyan;
     final active = widget.selected || _hover;
     final radius = BorderRadius.circular(widget.borderRadius);

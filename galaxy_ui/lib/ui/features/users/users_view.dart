@@ -299,7 +299,7 @@ class _UsersViewState extends State<UsersView> {
     if (c.loading && c.items.isEmpty) {
       return Container(
         padding: const EdgeInsets.all(20),
-        decoration: BoxDecoration(borderRadius: BorderRadius.circular(20), color: const Color(0x660D1730), border: Border.all(color: Colors.white.withValues(alpha: 0.06))),
+        decoration: BoxDecoration(borderRadius: BorderRadius.circular(20), color: kDesktopMinimal ? const Color(0xCC0E1013) : const Color(0x660D1730), border: Border.all(color: Colors.white.withValues(alpha: kDesktopMinimal ? 0.06 : 0.06))),
         child: const SingleChildScrollView(child: SkeletonPanel(rows: 6, rowHeight: 72)),
       );
     }
@@ -360,7 +360,7 @@ class _UsersViewState extends State<UsersView> {
         decoration: BoxDecoration(
           borderRadius: BorderRadius.circular(20),
           border: Border.all(color: Colors.white.withValues(alpha: 0.07)),
-          color: const Color(0x590A1126),
+          color: kDesktopMinimal ? const Color(0xCC0E1013) : const Color(0x590A1126),
         ),
         child: Stack(
           children: [
@@ -497,7 +497,7 @@ class _CountBadge extends StatelessWidget {
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
       decoration: BoxDecoration(
-        color: const Color(0xCC0C152D),
+        color: kDesktopMinimal ? const Color(0xE614161A) : const Color(0xCC0C152D),
         borderRadius: BorderRadius.circular(10),
         border: Border.all(color: Colors.white.withValues(alpha: 0.09)),
       ),
@@ -701,9 +701,9 @@ class _ToolbarChip extends StatelessWidget {
           alignment: Alignment.center,
           decoration: BoxDecoration(
             borderRadius: BorderRadius.circular(10),
-            color: selected ? color.withValues(alpha: 0.18) : Colors.white.withValues(alpha: 0.035),
-            border: Border.all(color: selected ? color.withValues(alpha: 0.65) : Colors.white.withValues(alpha: 0.08)),
-            boxShadow: selected ? [BoxShadow(color: color.withValues(alpha: 0.2), blurRadius: 12)] : null,
+            color: selected ? (kDesktopMinimal ? GColors.accent.withValues(alpha: 0.09) : color.withValues(alpha: 0.18)) : Colors.white.withValues(alpha: 0.032),
+            border: Border.all(color: selected ? (kDesktopMinimal ? GColors.accent.withValues(alpha: 0.24) : color.withValues(alpha: 0.65)) : Colors.white.withValues(alpha: 0.075)),
+            boxShadow: selected && !kDesktopMinimal ? [BoxShadow(color: color.withValues(alpha: 0.2), blurRadius: 12)] : null,
           ),
           child: Text(label, style: TextStyle(fontSize: 11, fontWeight: selected ? FontWeight.w700 : FontWeight.w500, color: selected ? GColors.text : GColors.textSoft)),
         ),
@@ -730,8 +730,8 @@ class _SortButton extends StatelessWidget {
     return PopupMenuButton<String>(
       key: const Key('users_sort'),
       tooltip: '排序方式',
-      color: const Color(0xF2142042),
-      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14), side: BorderSide(color: GColors.cyan.withValues(alpha: 0.3))),
+      color: kDesktopMinimal ? const Color(0xFA17191D) : const Color(0xF2142042),
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14), side: BorderSide(color: kDesktopMinimal ? Colors.white.withValues(alpha: 0.09) : GColors.cyan.withValues(alpha: 0.3))),
       onSelected: controller.setSort,
       itemBuilder: (context) => [
         for (final o in _options)
@@ -805,8 +805,8 @@ class _ViewSwitcher extends StatelessWidget {
                   padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 4),
                   decoration: BoxDecoration(
                     borderRadius: BorderRadius.circular(8),
-                    gradient: controller.viewMode == it.$1 ? LinearGradient(colors: [GColors.cyan.withValues(alpha: 0.26), GColors.violet.withValues(alpha: 0.2)]) : null,
-                    border: Border.all(color: controller.viewMode == it.$1 ? GColors.cyan.withValues(alpha: 0.55) : Colors.transparent),
+                    gradient: controller.viewMode == it.$1 ? LinearGradient(colors: kDesktopMinimal ? [GColors.accent.withValues(alpha: 0.12), GColors.accent.withValues(alpha: 0.08)] : [GColors.cyan.withValues(alpha: 0.26), GColors.violet.withValues(alpha: 0.2)]) : null,
+                    border: Border.all(color: controller.viewMode == it.$1 ? (kDesktopMinimal ? GColors.accent.withValues(alpha: 0.24) : GColors.cyan.withValues(alpha: 0.55)) : Colors.transparent),
                   ),
                   child: Row(
                     mainAxisSize: MainAxisSize.min,
@@ -897,7 +897,7 @@ class _BarBtn extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final c = color ?? GColors.cyan;
+    final c = kDesktopMinimal ? (color == GColors.coral ? GColors.coral : GColors.textSoft) : (color ?? GColors.cyan);
     return Tooltip(
       message: label,
       child: InkWell(
@@ -910,7 +910,7 @@ class _BarBtn extends StatelessWidget {
             children: [
               Icon(icon, size: 13, color: c),
               const SizedBox(width: 3),
-              Text(label, style: TextStyle(fontSize: 10.5, fontWeight: FontWeight.w600, color: c == GColors.cyan ? GColors.textSoft : c)),
+              Text(label, style: TextStyle(fontSize: 10.5, fontWeight: FontWeight.w600, color: kDesktopMinimal ? GColors.textSoft : (c == GColors.cyan ? GColors.textSoft : c))),
             ],
           ),
         ),

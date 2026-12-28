@@ -35,6 +35,16 @@ class _SkeletonBoxState extends State<SkeletonBox> with SingleTickerProviderStat
       animation: _c,
       builder: (context, _) {
         final t = Curves.easeInOut.transform(_c.value);
+        if (kDesktopMinimal) {
+          return Container(
+            width: widget.width,
+            height: widget.height,
+            decoration: BoxDecoration(
+              borderRadius: BorderRadius.circular(widget.radius),
+              color: Colors.white.withValues(alpha: 0.035 + 0.035 * t),
+            ),
+          );
+        }
         return Container(
           width: widget.width,
           height: widget.height,
@@ -102,29 +112,30 @@ class ErrorRetryView extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final compact = kDesktopMinimal;
     return Center(
       child: ConstrainedBox(
-        constraints: const BoxConstraints(maxWidth: 460),
+        constraints: BoxConstraints(maxWidth: compact ? 400 : 460),
         child: Padding(
-          padding: const EdgeInsets.all(24),
+          padding: EdgeInsets.all(compact ? 22 : 24),
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
               Container(
-                width: 68,
-                height: 68,
+                width: compact ? 54 : 68,
+                height: compact ? 54 : 68,
                 decoration: BoxDecoration(
                   shape: BoxShape.circle,
-                  color: GColors.coral.withValues(alpha: 0.10),
-                  border: Border.all(color: GColors.coral.withValues(alpha: 0.4)),
+                  color: GColors.coral.withValues(alpha: compact ? 0.07 : 0.10),
+                  border: Border.all(color: GColors.coral.withValues(alpha: compact ? 0.2 : 0.4)),
                 ),
-                child: const Icon(Icons.cloud_off_rounded, color: GColors.coral, size: 30),
+                child: Icon(Icons.cloud_off_rounded, color: GColors.coral, size: compact ? 23 : 30),
               ),
-              const SizedBox(height: 16),
-              Text(title, style: const TextStyle(color: GColors.text, fontSize: 16, fontWeight: FontWeight.w700)),
+              SizedBox(height: compact ? 14 : 16),
+              Text(title, style: TextStyle(color: GColors.text, fontSize: compact ? 14.5 : 16, fontWeight: compact ? FontWeight.w600 : FontWeight.w700)),
               const SizedBox(height: 8),
-              Text(message, textAlign: TextAlign.center, style: const TextStyle(color: GColors.muted, fontSize: 12.5, height: 1.5)),
-              const SizedBox(height: 18),
+              Text(message, textAlign: TextAlign.center, style: TextStyle(color: GColors.muted, fontSize: compact ? 12 : 12.5, height: 1.55)),
+              SizedBox(height: compact ? 16 : 18),
               GradientButton(label: '重新加载', icon: Icons.refresh_rounded, onPressed: onRetry, primary: true),
             ],
           ),
@@ -153,6 +164,29 @@ class FeaturePanel extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    if (kDesktopMinimal) {
+      final a = accent ?? GColors.accent;
+      final r = BorderRadius.circular(radius > 20 ? 16 : radius);
+      return Container(
+        padding: padding,
+        decoration: BoxDecoration(
+          borderRadius: r,
+          gradient: LinearGradient(
+            begin: Alignment.topCenter,
+            end: Alignment.bottomCenter,
+            colors: selected
+                ? [Color.lerp(GColors.panel, a, 0.085)!, Color.lerp(GColors.panel, Colors.black, 0.06)!]
+                : [const Color(0xFF14161A), const Color(0xFF101216)],
+          ),
+          border: Border.all(color: selected ? a.withValues(alpha: 0.30) : Colors.white.withValues(alpha: 0.065)),
+          boxShadow: [
+            BoxShadow(color: Colors.black.withValues(alpha: 0.28), blurRadius: 24, offset: const Offset(0, 10)),
+            if (selected) BoxShadow(color: a.withValues(alpha: 0.06), blurRadius: 28, offset: const Offset(0, 8)),
+          ],
+        ),
+        child: child,
+      );
+    }
     final a = accent ?? GColors.cyan;
     return Container(
       padding: padding,
@@ -183,6 +217,17 @@ class KbdChip extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    if (kDesktopMinimal) {
+      return Container(
+        padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1.5),
+        decoration: BoxDecoration(
+          color: Colors.white.withValues(alpha: 0.035),
+          borderRadius: BorderRadius.circular(5),
+          border: Border.all(color: Colors.white.withValues(alpha: 0.09)),
+        ),
+        child: Text(label, style: const TextStyle(fontSize: 9.2, color: GColors.muted, fontWeight: FontWeight.w600, fontFamily: 'Consolas', letterSpacing: 0.2)),
+      );
+    }
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
       decoration: BoxDecoration(

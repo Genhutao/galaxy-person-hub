@@ -109,7 +109,7 @@ class _PanelShell extends StatelessWidget {
   Widget build(BuildContext context) {
     return Container(
       decoration: BoxDecoration(
-        gradient: const LinearGradient(begin: Alignment.topLeft, end: Alignment.bottomRight, colors: [Color(0xE0121D3C), Color(0xE60A1126)]),
+        gradient: LinearGradient(begin: Alignment.topLeft, end: Alignment.bottomRight, colors: kDesktopMinimal ? const [Color(0xF216181C), Color(0xF2121418)] : const [Color(0xE0121D3C), Color(0xE60A1126)]),
         border: Border.all(color: Colors.white.withValues(alpha: 0.075)),
         borderRadius: BorderRadius.circular(20),
         boxShadow: [
@@ -390,7 +390,7 @@ class _ExpandedHero extends StatelessWidget {
       padding: const EdgeInsets.all(20),
       decoration: BoxDecoration(
         borderRadius: BorderRadius.circular(20),
-        gradient: LinearGradient(begin: Alignment.topLeft, end: Alignment.bottomRight, colors: [accent.withValues(alpha: 0.22), const Color(0xCC101B38), const Color(0xCC0A1126)]),
+        gradient: kDesktopMinimal ? const LinearGradient(begin: Alignment.topLeft, end: Alignment.bottomRight, colors: [Color(0xFF1A1C20), Color(0xFF131519)]) : LinearGradient(begin: Alignment.topLeft, end: Alignment.bottomRight, colors: [accent.withValues(alpha: 0.22), const Color(0xCC101B38), const Color(0xCC0A1126)]),
         border: Border.all(color: accent.withValues(alpha: 0.45)),
         boxShadow: [BoxShadow(color: accent.withValues(alpha: 0.2), blurRadius: 34, offset: const Offset(0, 10))],
       ),
@@ -1132,7 +1132,7 @@ class _Composer extends StatelessWidget {
                     height: 38,
                     decoration: BoxDecoration(
                       borderRadius: BorderRadius.circular(11),
-                      gradient: LinearGradient(colors: [accent, Color.lerp(accent, GColors.violet, 0.5)!]),
+                      gradient: LinearGradient(colors: kDesktopMinimal ? const [Color(0xFF9BE7CD), Color(0xFF82D7BC)] : [accent, Color.lerp(accent, GColors.violet, 0.5)!]),
                       boxShadow: [BoxShadow(color: accent.withValues(alpha: 0.36), blurRadius: 14, offset: const Offset(0, 4))],
                     ),
                     child: sending

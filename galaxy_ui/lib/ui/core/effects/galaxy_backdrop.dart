@@ -2,19 +2,177 @@ import 'dart:math' as math;
 import 'package:material_ui/material_ui.dart';
 import 'package:galaxy_ui/ui/core/theme/galaxy_theme.dart';
 
-/// Deep-space animated backdrop: drifting nebula glows, twinkling stars and
-/// gentle pointer parallax. Repaint-bound isolated so UI stays smooth.
-class GalaxyBackdrop extends StatefulWidget {
+/// Background layer.
+///
+/// - Desktop minimal (`DESKTOP_SKIN=true`): quiet ink gradient + three very
+///   soft, slowly drifting light pools and a gentle vignette. No stars, no
+///   grid, no patterns.
+/// - Legacy web: deep-space nebula + twinkling stars + grid (unchanged).
+class GalaxyBackdrop extends StatelessWidget {
   final Widget child;
   final Color accent;
 
   const GalaxyBackdrop({super.key, required this.child, this.accent = GColors.cyan});
 
   @override
-  State<GalaxyBackdrop> createState() => _GalaxyBackdropState();
+  Widget build(BuildContext context) {
+    if (kDesktopMinimal) return _MinimalBackdrop(accent: accent, child: child);
+    return _LegacyBackdrop(accent: accent, child: child);
+  }
 }
 
-class _GalaxyBackdropState extends State<GalaxyBackdrop> with SingleTickerProviderStateMixin {
+// ---------------------------------------------------------------------------
+// Desktop minimal: soft light field
+// ---------------------------------------------------------------------------
+
+class _MinimalBackdrop extends StatefulWidget {
+  final Widget child;
+  final Color accent;
+
+  const _MinimalBackdrop({required this.child, required this.accent});
+
+  @override
+  State<_MinimalBackdrop> createState() => _MinimalBackdropState();
+}
+
+class _MinimalBackdropState extends State<_MinimalBackdrop> with SingleTickerProviderStateMixin {
+  late final AnimationController _ctrl;
+  Offset _mouse = Offset.zero;
+  Offset _smooth = Offset.zero;
+
+  @override
+  void initState() {
+    super.initState();
+    _ctrl = AnimationController(vsync: this, duration: const Duration(seconds: 48))..repeat();
+  }
+
+  @override
+  void dispose() {
+    _ctrl.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Listener(
+      onPointerHover: (e) {
+        final size = MediaQuery.sizeOf(context);
+        setState(() {
+          _mouse = Offset((e.position.dx / math.max(1, size.width)) - 0.5, (e.position.dy / math.max(1, size.height)) - 0.5);
+        });
+      },
+      child: Stack(
+        fit: StackFit.expand,
+        children: [
+          const DecoratedBox(
+            decoration: BoxDecoration(
+              gradient: LinearGradient(
+                begin: Alignment.topLeft,
+                end: Alignment.bottomRight,
+                colors: [Color(0xFF0C0D10), Color(0xFF0A0B0D), Color(0xFF0D0E11), Color(0xFF090A0C)],
+                stops: [0.0, 0.42, 0.78, 1.0],
+              ),
+            ),
+          ),
+          Positioned.fill(
+            child: IgnorePointer(
+              child: RepaintBoundary(
+                child: AnimatedBuilder(
+                  animation: _ctrl,
+                  builder: (context, _) {
+                    _smooth = _smooth + (_mouse - _smooth) * 0.045;
+                    return CustomPaint(painter: _SoftLightPainter(_ctrl.value, _smooth, widget.accent));
+                  },
+                ),
+              ),
+            ),
+          ),
+          Positioned.fill(child: widget.child),
+        ],
+      ),
+    );
+  }
+}
+
+class _SoftLightPainter extends CustomPainter {
+  final double t;
+  final Offset mouse;
+  final Color accent;
+
+  _SoftLightPainter(this.t, this.mouse, this.accent);
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final angle = t * 2 * math.pi;
+    void glow(double cx, double cy, double radius, Color color, double alpha, Offset drift) {
+      final center = Offset(cx * size.width, cy * size.height) + drift + Offset(mouse.dx * -10, mouse.dy * -8);
+      final r = radius * size.longestSide;
+      final rect = Rect.fromCircle(center: center, radius: r);
+      final paint = Paint()
+        ..shader = RadialGradient(
+          colors: [color.withValues(alpha: alpha), color.withValues(alpha: alpha * 0.42), color.withValues(alpha: 0.0)],
+          stops: const [0.0, 0.42, 1.0],
+        ).createShader(rect);
+      canvas.drawCircle(center, r, paint);
+    }
+
+    // One soft jade light upper-left, one cool light right, one warm light
+    // lower-left. Very low alpha; they drift imperceptibly (48s period).
+    glow(
+      0.16 + 0.035 * math.sin(angle),
+      0.10 + 0.03 * math.cos(angle),
+      0.62,
+      accent,
+      0.085,
+      Offset(mouse.dx * -14, mouse.dy * -10),
+    );
+    glow(
+      0.87 + 0.03 * math.cos(angle * 0.7 + 0.6),
+      0.22 + 0.035 * math.sin(angle * 0.9),
+      0.58,
+      const Color(0xFF9CB8D4),
+      0.055,
+      Offset(mouse.dx * -18, mouse.dy * -12),
+    );
+    glow(
+      0.34 + 0.03 * math.sin(angle * 0.6 + 2.1),
+      0.92 + 0.025 * math.cos(angle * 0.8),
+      0.52,
+      const Color(0xFFDFC28B),
+      0.032,
+      Offset(mouse.dx * -10, mouse.dy * -8),
+    );
+
+    // Gentle vignette to keep the centre calm and readable.
+    final vignette = Paint()
+      ..shader = RadialGradient(
+        center: const Alignment(0.0, -0.1),
+        radius: 1.15,
+        colors: [Colors.transparent, Colors.transparent, Colors.black.withValues(alpha: 0.36)],
+        stops: const [0.0, 0.62, 1.0],
+      ).createShader(Offset.zero & size);
+    canvas.drawRect(Offset.zero & size, vignette);
+  }
+
+  @override
+  bool shouldRepaint(covariant _SoftLightPainter oldDelegate) => true;
+}
+
+// ---------------------------------------------------------------------------
+// Legacy web: deep-space nebula + stars + grid (unchanged)
+// ---------------------------------------------------------------------------
+
+class _LegacyBackdrop extends StatefulWidget {
+  final Widget child;
+  final Color accent;
+
+  const _LegacyBackdrop({required this.child, required this.accent});
+
+  @override
+  State<_LegacyBackdrop> createState() => _LegacyBackdropState();
+}
+
+class _LegacyBackdropState extends State<_LegacyBackdrop> with SingleTickerProviderStateMixin {
   late final AnimationController _ctrl;
   Offset _mouse = Offset.zero;
   Offset _smooth = Offset.zero;
@@ -107,7 +265,6 @@ class _NebulaPainter extends CustomPainter {
       canvas.drawCircle(Offset(px, py), (i % 9 == 0) ? 1.6 : 1.05, starPaint);
     }
 
-    // Subtle grid lines for spatial depth.
     final grid = Paint()
       ..color = accent.withValues(alpha: 0.028)
       ..strokeWidth = 1;

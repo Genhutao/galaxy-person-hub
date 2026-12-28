@@ -563,6 +563,30 @@ class _SystemViewState extends State<SystemView> {
     final evCount = _eventsTotal > 0
         ? _eventsTotal
         : asInt(_counts['events'], _events.length);
+    if (kDesktopMinimal) {
+      return MinimalPageHeader(
+        title: '系统与事件',
+        subtitle: '四服务健康、实时事件流、Outbox、动作账本与维护看板 · 事件 $evCount',
+        trailing: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            if (_updatedAt != null)
+              Padding(
+                padding: const EdgeInsets.only(right: 6),
+                child: Text('更新于 ${_hms(_updatedAt!)}', style: const TextStyle(fontSize: 10.6, color: GColors.muted)),
+              ),
+            GradientButton(
+              key: const Key('system_refresh_all'),
+              label: _refreshing ? '刷新中…' : '刷新全部',
+              icon: Icons.refresh_rounded,
+              primary: true,
+              compact: true,
+              onPressed: _refreshing ? null : () => _load(notify: true),
+            ),
+          ],
+        ),
+      );
+    }
     return Row(
       children: [
         Container(
@@ -1903,7 +1927,7 @@ class _SystemPanel extends StatelessWidget {
         gradient: const LinearGradient(
           begin: Alignment.topLeft,
           end: Alignment.bottomRight,
-          colors: [Color(0x16FFFFFF), Color(0xA60D1730)],
+          colors: kDesktopMinimal ? const [Color(0x10FFFFFF), Color(0xCC121418)] : const [Color(0x16FFFFFF), Color(0xA60D1730)],
         ),
         border: Border.all(color: Colors.white.withValues(alpha: 0.08)),
         boxShadow: [
@@ -2221,7 +2245,7 @@ class _LimitDropdown extends StatelessWidget {
           key: fieldKey,
           value: options.contains(value) ? value : options.first,
           isDense: true,
-          dropdownColor: const Color(0xFF101A36),
+          dropdownColor: kDesktopMinimal ? const Color(0xFF17191D) : const Color(0xFF101A36),
           borderRadius: BorderRadius.circular(12),
           icon: const Icon(
             Icons.expand_more_rounded,

@@ -15,26 +15,33 @@ Future<bool> showGalaxyConfirm(
     context: context,
     barrierColor: Colors.black.withValues(alpha: 0.62),
     builder: (ctx) => AlertDialog(
-      backgroundColor: const Color(0xF20E1833),
+      backgroundColor: kDesktopMinimal ? const Color(0xFF131519) : const Color(0xF20E1833),
       shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(22),
-        side: BorderSide(color: (danger ? GColors.coral : GColors.cyan).withValues(alpha: 0.35)),
+        borderRadius: BorderRadius.circular(kDesktopMinimal ? 18 : 22),
+        side: BorderSide(color: (danger ? GColors.coral : GColors.cyan).withValues(alpha: kDesktopMinimal ? 0.16 : 0.35)),
       ),
       titlePadding: const EdgeInsets.fromLTRB(22, 22, 22, 6),
       contentPadding: const EdgeInsets.fromLTRB(22, 8, 22, 8),
       actionsPadding: const EdgeInsets.fromLTRB(22, 8, 22, 18),
       title: Row(
         children: [
-          Container(
-            padding: const EdgeInsets.all(8),
-            decoration: BoxDecoration(
-              color: (danger ? GColors.coral : GColors.cyan).withValues(alpha: 0.12),
-              borderRadius: BorderRadius.circular(10),
-              border: Border.all(color: (danger ? GColors.coral : GColors.cyan).withValues(alpha: 0.3)),
+          if (kDesktopMinimal)
+            Padding(
+              padding: const EdgeInsets.only(right: 2),
+              child: Icon(icon ?? (danger ? Icons.warning_amber_rounded : Icons.help_outline_rounded),
+                  color: danger ? GColors.coral : GColors.cyan, size: 20),
+            )
+          else
+            Container(
+              padding: const EdgeInsets.all(8),
+              decoration: BoxDecoration(
+                color: (danger ? GColors.coral : GColors.cyan).withValues(alpha: 0.12),
+                borderRadius: BorderRadius.circular(10),
+                border: Border.all(color: (danger ? GColors.coral : GColors.cyan).withValues(alpha: 0.3)),
+              ),
+              child: Icon(icon ?? (danger ? Icons.warning_amber_rounded : Icons.help_outline_rounded),
+                  color: danger ? GColors.coral : GColors.cyan, size: 20),
             ),
-            child: Icon(icon ?? (danger ? Icons.warning_amber_rounded : Icons.help_outline_rounded),
-                color: danger ? GColors.coral : GColors.cyan, size: 20),
-          ),
           const SizedBox(width: 12),
           Expanded(child: Text(title, style: const TextStyle(fontSize: 16.5, fontWeight: FontWeight.w700, color: GColors.text))),
         ],
@@ -83,10 +90,10 @@ Future<String?> showGalaxyPrompt(
           final value = controller.text.trim();
           final invalid = required && value.isEmpty;
           return AlertDialog(
-            backgroundColor: const Color(0xF20E1833),
+            backgroundColor: kDesktopMinimal ? const Color(0xFF131519) : const Color(0xF20E1833),
             shape: RoundedRectangleBorder(
-              borderRadius: BorderRadius.circular(22),
-              side: BorderSide(color: GColors.cyan.withValues(alpha: 0.35)),
+              borderRadius: BorderRadius.circular(kDesktopMinimal ? 18 : 22),
+              side: BorderSide(color: GColors.cyan.withValues(alpha: kDesktopMinimal ? 0.16 : 0.35)),
             ),
             titlePadding: const EdgeInsets.fromLTRB(22, 22, 22, 6),
             contentPadding: const EdgeInsets.fromLTRB(22, 8, 22, 8),
@@ -169,17 +176,26 @@ class GalaxyDialog extends StatelessWidget {
       child: ConstrainedBox(
         constraints: BoxConstraints(maxWidth: width, maxHeight: MediaQuery.sizeOf(context).height * 0.88),
         child: Container(
-          decoration: BoxDecoration(
-            borderRadius: BorderRadius.circular(24),
-            gradient: const LinearGradient(begin: Alignment.topLeft, end: Alignment.bottomRight, colors: [Color(0xF5121D3D), Color(0xFA0A1128)]),
-            border: Border.all(color: accent.withValues(alpha: 0.35)),
-            boxShadow: [
-              BoxShadow(color: Colors.black.withValues(alpha: 0.55), blurRadius: 40, offset: const Offset(0, 18)),
-              BoxShadow(color: accent.withValues(alpha: 0.16), blurRadius: 50, offset: const Offset(0, 0)),
-            ],
-          ),
+          decoration: kDesktopMinimal
+              ? BoxDecoration(
+                  borderRadius: BorderRadius.circular(20),
+                  gradient: const LinearGradient(begin: Alignment.topCenter, end: Alignment.bottomCenter, colors: [Color(0xFF17191D), Color(0xFF111316)]),
+                  border: Border.all(color: Colors.white.withValues(alpha: 0.08)),
+                  boxShadow: [
+                    BoxShadow(color: Colors.black.withValues(alpha: 0.55), blurRadius: 48, offset: const Offset(0, 22)),
+                  ],
+                )
+              : BoxDecoration(
+                  borderRadius: BorderRadius.circular(24),
+                  gradient: const LinearGradient(begin: Alignment.topLeft, end: Alignment.bottomRight, colors: [Color(0xF5121D3D), Color(0xFA0A1128)]),
+                  border: Border.all(color: accent.withValues(alpha: 0.35)),
+                  boxShadow: [
+                    BoxShadow(color: Colors.black.withValues(alpha: 0.55), blurRadius: 40, offset: const Offset(0, 18)),
+                    BoxShadow(color: accent.withValues(alpha: 0.16), blurRadius: 50, offset: const Offset(0, 0)),
+                  ],
+                ),
           child: ClipRRect(
-            borderRadius: BorderRadius.circular(24),
+            borderRadius: BorderRadius.circular(kDesktopMinimal ? 20 : 24),
             child: Column(
               mainAxisSize: MainAxisSize.min,
               children: [
@@ -188,15 +204,21 @@ class GalaxyDialog extends StatelessWidget {
                   child: Row(
                     children: [
                       if (icon != null) ...[
-                        Container(
-                          padding: const EdgeInsets.all(8),
-                          decoration: BoxDecoration(
-                            color: accent.withValues(alpha: 0.13),
-                            borderRadius: BorderRadius.circular(11),
-                            border: Border.all(color: accent.withValues(alpha: 0.3)),
+                        if (kDesktopMinimal)
+                          Padding(
+                            padding: const EdgeInsets.only(right: 2),
+                            child: Icon(icon, color: Color.lerp(accent, GColors.textSoft, 0.2), size: 19),
+                          )
+                        else
+                          Container(
+                            padding: const EdgeInsets.all(8),
+                            decoration: BoxDecoration(
+                              color: accent.withValues(alpha: 0.13),
+                              borderRadius: BorderRadius.circular(11),
+                              border: Border.all(color: accent.withValues(alpha: 0.3)),
+                            ),
+                            child: Icon(icon, color: accent, size: 18),
                           ),
-                          child: Icon(icon, color: accent, size: 18),
-                        ),
                         const SizedBox(width: 12),
                       ],
                       Expanded(
@@ -216,7 +238,7 @@ class GalaxyDialog extends StatelessWidget {
                     ],
                   ),
                 ),
-                const Divider(height: 1, color: GColors.stroke),
+                Divider(height: 1, color: kDesktopMinimal ? const Color(0x14FFFFFF) : GColors.stroke),
                 Flexible(
                   child: SingleChildScrollView(
                     padding: bodyPadding,
@@ -224,7 +246,7 @@ class GalaxyDialog extends StatelessWidget {
                   ),
                 ),
                 if (actions.isNotEmpty) ...[
-                  const Divider(height: 1, color: GColors.stroke),
+                  Divider(height: 1, color: kDesktopMinimal ? const Color(0x14FFFFFF) : GColors.stroke),
                   Padding(
                     padding: const EdgeInsets.fromLTRB(24, 12, 24, 16),
                     child: Row(mainAxisAlignment: MainAxisAlignment.end, children: [

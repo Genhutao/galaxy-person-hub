@@ -255,6 +255,29 @@ class _PersonaViewState extends State<PersonaView> {
     final focus = asDouble(state['focus'], 0).round();
     final identity = _persona == null && _rawPersona.isEmpty ? '—' : _identity;
     final version = _version;
+    if (kDesktopMinimal) {
+      return MinimalPageHeader(
+        title: '人格与心智',
+        subtitle: '九组人格参数、核心身份、提案与长期角色、心智状态与小时审查 · 人格 v$version · 待确认 $pendingCount · 长期角色 $rolesCount',
+        trailing: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            if (_mind != null)
+              Padding(
+                padding: const EdgeInsets.only(right: 8),
+                child: Text('能量 $energy · 专注 $focus', style: const TextStyle(fontSize: 10.6, color: GColors.muted, fontFeatures: [FontFeature.tabularFigures()])),
+              ),
+            MinimalIconButton(
+              key: const Key('persona_refresh'),
+              icon: Icons.refresh_rounded,
+              tooltip: '刷新人设与心智',
+              loading: _refreshing,
+              onTap: _refreshing ? null : () => _load(manual: true),
+            ),
+          ],
+        ),
+      );
+    }
 
     final titleBlock = Column(
       crossAxisAlignment: CrossAxisAlignment.start,

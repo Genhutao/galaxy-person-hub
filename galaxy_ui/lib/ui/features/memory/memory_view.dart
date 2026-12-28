@@ -284,6 +284,19 @@ class _MemoryViewState extends State<MemoryView> {
   // ------------------------------------------------------------------ chrome
   Widget _buildHeader(AppController app, MemoryBundle? bundle, double width) {
     final m = _metrics(bundle);
+    if (kDesktopMinimal) {
+      return MinimalPageHeader(
+        title: '记忆与知识',
+        subtitle: '分层上下文、记忆检索、知识卡片与 L4 灵魂核心 · L1 ${m['l1']} · L2 ${m['l2']} · L3 ${m['l3']} · L4 ${m['l4']} · KB ${m['kb']}',
+        trailing: MinimalIconButton(
+          key: const Key('memory_refresh'),
+          icon: Icons.refresh_rounded,
+          tooltip: '刷新记忆与知识',
+          loading: _refreshing,
+          onTap: _refreshing ? null : () => _load(manual: true),
+        ),
+      );
+    }
     final titleBlock = Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [

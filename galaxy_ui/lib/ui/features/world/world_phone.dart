@@ -110,13 +110,13 @@ class _WorldPhoneFrameState extends State<WorldPhoneFrame>
   List<Color> _bgFor(String app) {
     switch (app) {
       case 'qq':
-        return const [Color(0xFF0B2440), Color(0xFF0F1633), Color(0xFF070C1C)];
+        return kDesktopMinimal ? const [Color(0xFF16181C), Color(0xFF101216), Color(0xFF0A0B0D)] : const [Color(0xFF0B2440), Color(0xFF0F1633), Color(0xFF070C1C)];
       case 'bilibili':
-        return const [Color(0xFF2B1438), Color(0xFF161638), Color(0xFF080C1E)];
+        return kDesktopMinimal ? const [Color(0xFF1A1719), Color(0xFF121013), Color(0xFF0B0A0C)] : const [Color(0xFF2B1438), Color(0xFF161638), Color(0xFF080C1E)];
       case 'browser':
-        return const [Color(0xFF0A2738), Color(0xFF0D1B38), Color(0xFF070D1E)];
+        return kDesktopMinimal ? const [Color(0xFF15181B), Color(0xFF101214), Color(0xFF0A0B0D)] : const [Color(0xFF0A2738), Color(0xFF0D1B38), Color(0xFF070D1E)];
       default:
-        return const [Color(0xFF0B2430), Color(0xFF0E1936), Color(0xFF070C1B)];
+        return kDesktopMinimal ? const [Color(0xFF16181A), Color(0xFF101214), Color(0xFF0A0B0D)] : const [Color(0xFF0B2430), Color(0xFF0E1936), Color(0xFF070C1B)];
     }
   }
 
@@ -169,9 +169,9 @@ class _WorldPhoneFrameState extends State<WorldPhoneFrame>
                     begin: Alignment.topLeft,
                     end: Alignment.bottomRight,
                     colors: [
-                      Color(0xFF1E2A46),
-                      Color(0xFF0A1022),
-                      Color(0xFF05070F),
+                      kDesktopMinimal ? const Color(0xFF22252A) : const Color(0xFF1E2A46),
+                      kDesktopMinimal ? const Color(0xFF131518) : const Color(0xFF0A1022),
+                      kDesktopMinimal ? const Color(0xFF090A0C) : const Color(0xFF05070F),
                     ],
                   ),
                   border: Border.all(
@@ -208,9 +208,9 @@ class _WorldPhoneFrameState extends State<WorldPhoneFrame>
                             colors: s.held
                                 ? _bgFor(s.app)
                                 : const [
-                                    Color(0xFF0B1526),
-                                    Color(0xFF0A1020),
-                                    Color(0xFF060912),
+                                    kDesktopMinimal ? const Color(0xFF17191D) : const Color(0xFF0B1526),
+                                    kDesktopMinimal ? const Color(0xFF111316) : const Color(0xFF0A1020),
+                                    kDesktopMinimal ? const Color(0xFF0A0B0D) : const Color(0xFF060912),
                                   ],
                           ),
                         ),
@@ -786,7 +786,7 @@ class _HomeAppTile extends StatelessWidget {
                     color: GColors.coral,
                     borderRadius: BorderRadius.circular(10),
                     border: Border.all(
-                      color: const Color(0xFF0B1226),
+                      color: kDesktopMinimal ? const Color(0xFF111316) : const Color(0xFF0B1226),
                       width: 1.5,
                     ),
                     boxShadow: [
@@ -818,7 +818,7 @@ class _HomeAppTile extends StatelessWidget {
                     color: GColors.amber,
                     shape: BoxShape.circle,
                     border: Border.all(
-                      color: const Color(0xFF0B1226),
+                      color: kDesktopMinimal ? const Color(0xFF111316) : const Color(0xFF0B1226),
                       width: 1.5,
                     ),
                   ),

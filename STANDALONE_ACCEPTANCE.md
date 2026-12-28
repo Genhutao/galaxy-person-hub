@@ -235,3 +235,40 @@ python -m galaxy_qq_bridge --home <QQ_HOME> status | ensure [--download-only] | 
 
 - 单轮理想循环导图（调用链 + 职责划分 + 11 agent）：`docs/ideal-single-loop-mindmap.png`（`docs/ideal-single-loop-mindmap.html`）；维护层架构导图同步更新：`docs/maintenance-layer-mindmap.png`。
 - 边界：① `world_narrator` 仅登记为模型路由/叙事角色，尚未接入 AgentRuntime 经验注入/留言板/独立 `runs` 记录（`agents_status` 显示其 runs=0；经验/board 接线可后续补）；② 叙述 LLM 只在 `world_narrator` 分配模型时启用，未分配时为确定性模板（E2E 隔离栈即为模板模式；LLM 路径由后端 Mock 测试覆盖，生产已分配并实测）；③ 工具引用捕获目前覆盖手机收件箱 + 手机动作（browser/bili/qq）；`/api/world/act` 直调 `phone_look` 不单独生成工具引用（持有手机时收件箱消息引用已覆盖内容；旧 DSH 世界动作路径见下）；④ 可选旧 DSH 适配器面板（非独立版运行路径）仍保留调试用世界动作表单，未改造；⑤ 手机放回后，此前看过的叙事/引用从当前感知隐藏（状态签名失效→模板；长期记住需主 AI `memory_writes` 或重新拿手机）；⑥ 叙述内容仍受程序事实 + 状态签名约束，不是无约束自由生成；`blocked` 步骤叙事如实写“没有变化/没做成”。
+
+
+---
+
+## 12. 阶段追加：Windows 桌面端极简皮肤（2026-12-29）
+
+用户要求：做成 Windows 桌面端；UI 不太繁杂、审美更高；不要多种无意义花纹；可用多种柔和动效；以极简配色 + 柔和光影 + 动效实现桌面端。
+
+### 12.1 落地内容
+
+| 项 | 实现 |
+|---|---|
+| 桌面皮肤开关 | `kDesktopMinimal = bool.fromEnvironment('DESKTOP_SKIN')`；Windows 桌面端以 `--dart-define=DESKTOP_SKIN=true` 编译；Web 默认保持原深空主题（同一代码库，E2E 布局不变）。 |
+| 极简配色 | 暖石墨中性 `#0A0B0D/#0E1013/#121418/#15171B` + 单一玉色 `#8FDFC3`；琥珀 `#DFC28B`、雾蓝 `#9CB8D4`、灰紫 `#A9A7C9`、灰粉 `#D3A6AE`、柔珊瑚 `#DE9A92` 仅语义提示、全部降饱和；`GColors` 按语言条件常量切换，原 `const` 用法无需改动。 |
+| 柔和光影 / 去花纹 | `GalaxyBackdrop` 桌面分支：深墨渐变 + 3 团超低透明柔光（48s 慢漂 + 指针轻视差）+ 轻晕影；**移除星空、网格、星云、轨道环**；`GlassCard`/`FeaturePanel` 改平卡细边柔影 + 悬停轻抬；星图去星点/轨道环/群光晕/粒子/霓虹描边；世界手机框与屏、QQ 首屏/版本卡、模型 hero、记忆指标卡等原蓝紫/琥珀渐变全部中和为石墨中性 + 玉色。 |
+| 极简壳层 | 新 `_MinimalSidebar`（226/74 宽、品牌呼吸标记、仅图标+中文页名、选中玉色轻条、细点服务、极简页脚/折叠）、`_MinimalTopBar`（64 高：面包屑 + 搜索 + 细点状态 + 命令面板 + 刷新 + 时间，无 4 个彩色胶囊）；`_CommandPalette`/Toast 桌面极简分支；页面过渡 460ms 淡入 + 1.2% 上移。 |
+| 页头与页面 | `MinimalPageHeader`（标题 + 一句说明 + 操作，无渐变图标块/LIVE/ROUTING 徽标）；已替换 总览/记忆/人格/世界/QQ/模型/系统 页头；总览重排为平卡 hero + 4 中性指标 + 服务/关系卡；用户左右栏、标签 Chip、工具栏/视图切换/排序、卡片/列表行、详情面板全部中和；世界 hero、叙事框/引用 chips、手机；QQ hero 与版本对照；模型 hero/分区头；记忆 RingStatCard。 |
+| 柔和动效 | 背景柔光漂移+视差；品牌 5.2s 呼吸；状态 2.2s 呼吸点；导航错峰入场 + 指示条 260ms + 悬停微缩放；卡片 hover 240ms 轻抬/阴影呼吸；按钮悬停 200ms + 按压 0.985/110ms；页面切换 460ms；数字 900ms easeOutCubic；世界叙事 480ms / 引用 380ms 淡入切换；骨架 1.4s 轻脉冲；刷新旋转 620ms；命令面板淡入位移。无弹跳、无炫光、无无意义闪烁。 |
+| Windows 原生 | `win32_window.cpp`：强制 Win11 深色标题栏 + 自绘 caption/text/border 色（RGB 12,13,16 / 242,240,234 / 30,32,37）、深色窗口背景刷防白闪、`WM_GETMINMAXINFO` 最小 1120×700、`Show()` 后重刷主题；`main.cpp` 初始 1440×900；新极简应用图标 `windows/runner/resources/app_icon.ico`（16–256 多尺寸，墨底玉点）。 |
+| 启动与分发 | `dist/galaxy-ui-windows-x64-1.0.0.zip`：新桌面 exe（`DESKTOP_SKIN=true`）+ `Start Galaxy Person Hub.cmd`（确认 18096；若未运行且 `I:\AI-myfish-2\standalone-app` 存在则自动 `run --detach`）+ `README.txt`；`desktop_smoke.py` 语义驱动冒烟脚本；桌面截图 `docs/screenshots/20..27_desktop_*.jpg`。 |
+| Web / 生产 | 默认构建（原深空主题）重建并部署到生产 `standalone/ui`；后端代码本轮未改；生产四服务健康（桌面真机用 18096 生产数据验证）。 |
+
+### 12.2 验收结果
+
+- **Windows 真机**：`flutter build windows --release --dart-define=DESKTOP_SKIN=true` 成功；启动 `galaxy_ui.exe` → 窗口标题 `Galaxy Person Hub`、深色标题栏 + 新图标、响应正常；加载生产 18096 数据（总览/记忆/QQ 等）与「写入初始身份」对话框可用；真机截图留存 `galaxy_ui/artifacts/desktop_window_screen.png`（含生产数据，仅本地）。
+- **桌面皮肤浏览器冒烟**：`desktop_smoke.py` → **24/24**（8 页面内容、命令面板、Alt+B 折叠/恢复、用户新建对话框、记忆知识库/L4、模型一键设置对话框、世界叙事/引用/只读手机/无强制按钮、0 控制台错误）；1440×900 与 1280×800 全页截图 0 控制台错误。
+- **原 Web 回归**：默认 Web 重建后 `e2e_playwright.py` **22/22**、`e2e_improvements.py` **67/67**；Flutter `dart analyze lib test` **0 error / 0 warning**、`flutter test` **56 passed**；生产 Web 已更新且 200。
+- **后端**：本轮未修改 C++/standalone 后端代码，上一轮全量 **349 passed, 1 skipped**、`--selftest` ALL PASSED、DSH 51 仍为基线。
+- **发布**：`dist/` 6 包重建（桌面端 12.33 MB 含启动器；standalone 含新 Web；plugin 含桌面皮肤源码/截图/冒烟脚本）；推送 `Genhutao/galaxy-person-hub`。
+
+### 12.3 边界
+
+1. 极简皮肤仅绑定桌面构建；Web 仍为原深空主题（若需 Web 同步换肤，须重调 Web E2E 像素坐标脚本）。
+2. 桌面端为客户端，不含后端/API Key；需本机 18096 在线；启动器在本机可自动拉起 `I:\AI-myfish-2` 后端，其他机器需先启动 Galaxy Standalone。
+3. 桌面皮肤自动化以浏览器 `desktop_smoke.py`（同一构建、语义驱动）为主；真机验证覆盖启动/窗口 chrome/数据加载/对话框，未做桌面端像素级全流程自动化。
+4. 真机截图含生产路径/身份数据，仅本地 `artifacts/`，不进公开仓库/分发包。
+5. 1100 宽以下 `compact` 布局与高 DPI 多屏未做专项压测；已验证 1440×900、1280×800 与最小 1120×700 约束。

@@ -41,6 +41,53 @@ Web 产物部署：将 `build/web/` 复制到独立后端 home 的 `ui/` 目录�
 | **系统与事件** | 四服务健康与运行计数、实时事件流（4s 自动刷新、topic 过滤、搜索、展开/复制 JSON）、Outbox 队列（手动成功/失败投递、状态筛选）、动作账本、维护看板/经验、维护巡检、危险区重置（双重确认 + 输入 `RESET`） | `/api/events`、`/api/outbox*`、`/api/actions`、`/api/maintenance/*`、`/api/state` |
 
 
+## Windows 桌面端 · 极简皮肤（2026-12-29）
+
+同一 Flutter 工程以编译期开关 **`--dart-define=DESKTOP_SKIN=true`** 构建 Windows 桌面端专属皮肤；Web 默认构建保持原深空主题与其像素级 E2E 不变。桌面端连接本机网关 `http://127.0.0.1:18096`。
+
+| 总览（极简卡片 / 柔光） | 用户星图（无星点/轨道环的静默星座） |
+|---|---|
+| ![桌面总览](docs/screenshots/20_desktop_overview.jpg) | ![桌面用户](docs/screenshots/21_desktop_users.jpg) |
+| **世界与手机（AI 叙事 + 引用，中性手机屏）** | **QQ 桥接（中性版本卡 + 玉色提示）** |
+| ![桌面世界](docs/screenshots/22_desktop_world.jpg) | ![桌面QQ](docs/screenshots/23_desktop_qq.jpg) |
+| **模型与代理（平卡 + 细边）** | **记忆与知识（中性指标 + 玉色环）** |
+| ![桌面模型](docs/screenshots/24_desktop_models.jpg) | ![桌面记忆](docs/screenshots/25_desktop_memory.jpg) |
+
+### 设计原则（极简配色 + 柔和光影 + 柔和动效）
+
+- **配色**：暖石墨中性（`#0A0B0D / #121418 / #15171B`）+ 单一玉色强调 `#8FDFC3`；琥珀/珊瑚/雾蓝/灰紫仅作语义提示，全部降饱和；不再按页切换霓虹主题色。
+- **去花纹**：背景不再有星空、网格、星云团、轨道环、渐变霓虹边、角落光斑；仅保留深墨渐变 + 三团极慢漂移（48s 周期）的低透明柔光 + 轻晕影；手机屏/QQ/模型/星图等原蓝紫渐变全部中和为石墨色。
+- **材质**：平卡 + 1px 细边（`white 6.5%`）+ 深柔影（`black 28–42%`，blur 22–34）；悬停仅轻抬（-1.2%）+ 阴影呼吸 + 细边提亮；不再有彩色 glow 边。
+- **层级**：侧栏只留图标 + 中文页名（悬停提示英文/快捷键）、细点服务状态、精简页脚；顶栏只留面包屑 + 搜索 + 状态细点 + 命令面板 + 刷新 + 时间；页头 = 标题 + 一句说明 + 操作，无 44px 渐变图标块与 `LIVE/ROUTING` 徽标堆叠。
+- **柔和动效（全部低幅度、无弹跳/无炫光）**：
+  - 背景柔光漂移 + 指针轻微视差；品牌标记 5.2s 呼吸光；在线状态 2.2s 呼吸点；
+  - 页面切换 460ms 淡入 + 1.2% 上移；导航项错峰入场 + 选中指示条 260ms 展开 + 悬停微缩放；
+  - 卡片悬停轻抬/阴影呼吸 240ms；按钮悬停 200ms、按压 0.985 缩放 110ms；
+  - 数字 900ms `easeOutCubic` 缓动；世界叙事 480ms 淡入位移切换、引用 chips 380ms 切换；
+  - 骨架 1.4s 轻脉冲；对话框/命令面板柔和缩放淡入；刷新图标 620ms 旋转。
+
+### 桌面端构建与验证
+
+```powershell
+# 桌面端（极简皮肤）
+flutter build windows --release --dart-define=DESKTOP_SKIN=true
+# 浏览器预览同一皮肤（用于无桌面环境验证/截图）
+flutter build web --release --base-href /ui/ --no-web-resources-cdn --dart-define=DESKTOP_SKIN=true
+python galaxy_ui/tool/desktop_smoke.py            # 语义驱动冒烟：24/24
+```
+
+- Win32 runner（`windows/runner/`）：Win11 深色标题栏（自绘墨色 caption/文字色/细边并强制 dark）、深色窗口背景防白闪、最小窗口 1120×700、初始 1440×900、新极简应用图标（`resources/app_icon.ico`）。
+- 桌面端 zip：`dist/galaxy-ui-windows-x64-1.0.0.zip`，含 `Start Galaxy Person Hub.cmd`（确认/自动启动本机 18096 后端再拉起 `galaxy_ui.exe`）与 `README.txt`。
+- 本轮验证：`desktop_smoke.py` **24/24**（8 页面语义与渲染、命令面板、Alt+B 折叠/恢复、用户新建对话框、记忆知识库/L4 标签页、模型一键设置对话框、世界叙事面板、0 控制台错误；1440×900 与 1280×800 截图无报错）；Flutter widget **56 passed**；`dart analyze lib test` 0 error/0 warning；原深空 Web Playwright E2E **22/22 + 67/67** 保持通过；桌面真机启动验证：窗口标题 `Galaxy Person Hub`、深色标题栏、响应正常、加载生产 18096 数据、页面与「写入初始身份」对话框可用（真机截图 `artifacts/desktop_window_screen.png`，含生产数据仅本地留存）。
+
+### 桌面端边界（如实）
+
+1. **Web 仍是原深空主题**：极简皮肤是桌面端编译期皮肤；`18096/ui/` Web 保持原布局与已验证 E2E。若希望 Web 也切换极简皮肤，需同步重调 Web E2E 的像素坐标脚本。
+2. 桌面端为纯客户端（不含 API Key/后端）；需本机 18096 后端在线。`Start Galaxy Person Hub.cmd` 在本机存在 `I:\AI-myfish-2\standalone-app` 时会自动拉起后端，否则请先启动 `Galaxy Standalone`。
+3. `desktop_smoke.py` 在浏览器中验证同一皮肤与交互（语义/文本驱动），不替代桌面窗口的像素级点击；真机验证覆盖窗口启动/标题栏/数据加载/对话框/页面，未做桌面端全流程像素自动化。
+4. 1280×800/1440×900 截图与 1120×700 最小窗口逻辑基于响应式 `compact` 分支；未做 4K/多显示器缩放专项测试。
+5. 生产真机截图含本机路径/身份等数据，仅保留在本地 `artifacts/`，不进入公开仓库与分发包。
+
 ### 本次增强截图（2026-12-28）
 
 | 写入初始身份（最长 1000 字，批量设置 + 原子校验） | 保存后的核心自我（长文折叠 / 展开） |
@@ -118,6 +165,7 @@ lib/
 | Widget / 组件测试 | `flutter test`：设计组件、`UserProfile` 解析、星座布局确定性、详情面板（合成 + 真实 Hub 抓取 JSON fixture）、星图（选中/空白取消/双击放大/节点拖拽/缩放按钮/滚轮/拖到分组桶）、QQ 注入三步确认门禁与取消、QQ 页面（安装包列表/切换/安装成功/待安装/错误/空态/精简运行提示/移除安全文案/1280×720 无溢出）、模型页（一键设置全部 10 代理/仅未指定/预览/错误/重载、Provider 编辑：脱敏状态/留空保持/输入覆盖/清除/扫描成功失败与合并）、纯 payload 构造 | **56 passed**（覆盖 5 个测试文件；`flutter test` 全量） |
 | 真实浏览器 E2E | Playwright + Edge（1600×1000），隔离栈（Hub `18193` + 网关 `18196`）加载新构建 Web，校验后端真实状态并留存截图：基线 7 用户、节点拖拽持久化、搜索、UI 新建用户（名称/分组/标签/备注落库）、卡片拖到「家人」桶、发送消息入 Outbox、双击放大+Esc 关闭、刷新后视图/节点/数据持久化、列表拖拽排序、总览卡片拖拽重排持久化、记忆/知识/人格/心智/世界/QQ 页面加载、全程 0 控制台错误 | **22/22 checks**，截图见 `artifacts/e2e_*.png` |
 | 真实浏览器 E2E（6 项改进 + 世界页只读/世界叙事 + 手机门控） | `e2e_improvements.py`：写入初始身份（824 字身份 + 425 字叙事落库、persona 同步、审计请求、展开）；**世界页无强制动作按钮**（按语义节点校验无环顾四周/拿起手机/放回书桌）、**手机只读观察**（未拿起显示锁定桌面；拿起后只读屏）；**世界叙事面板**：初始模板叙事「你此刻在房间」+ 程序引用 3 条（时间/天气/手机不在手上），`/api/environment` 含 `world_narrative` + `references`；拿起后展示「手机正拿在手上」与「手机消息 · qq·阿茶」引用；放回后手机引用消失并回到模板/锁定桌面；**手机门控链**：未拿手机时 `/api/context` 的 system/messages/environment 不含「新到的龙井」与未读计数、`phone_look` 被拒 → `take` 成功送达 → prompt 可见 → UI「AI 手持中」→ `phone_look` 可见 → `put` 后 `phone_look` 再次被拒，新上下文 system/messages/environment/recent_changes 均无手机内容 → UI 回到锁定桌面；手动固定 2026-01-02 08:30 → UI 手动设定 → 点击同步现实时间恢复实时；Provider 编辑（无安全/env 声明、直接输入新 Key、扫描用新 Key 覆盖探测 4 模型并合并、保存后尾号 9876 且不回显、无覆盖 discover 使用已存 Key）；一键设置全部（GUI 选模型 + high → main+11 agents 全 high、显式全 true、11/11）；QQ 页面（安全文案移除、安装包列表 2 个、运行中待安装且不写安装状态、非法 id 拒绝）；全程 0 控制台错误 | **67/67 checks**（`e2e_improvements.py`），截图 `artifacts/e2e_imp_*.png` |
+| Windows 桌面端（极简皮肤） | `desktop_smoke.py`（语义驱动）：8 页面加载与内容、命令面板、Alt+B 折叠/恢复、用户新建对话框、记忆知识库/L4、模型一键设置对话框、世界叙事+引用+只读手机、0 控制台错误；1440×900/1280×800 截图；真机启动窗口验证（标题/深色标题栏/响应/生产 18096 数据/对话框） | **24/24 checks**；真机窗口截图本地 `artifacts/desktop_window_screen.png`；桌面包 `dist/galaxy-ui-windows-x64-1.0.0.zip` |
 | 后端 pytest | 用户目录 6 项 + 网关 UI/反代 14 项 + **本轮后端 10 项**（provider 直写/脱敏/保留/清除/非法 key、discover 覆盖 Key 临时性与错误脱敏、直连路由使用已存 Key、通配符 **11 代理**显式标记、L4 core_self 1000 字与 full prompt、初始身份批量/原子校验/回滚/persona 恢复、世界时钟实时/advance/set/sync_real、config 确定性、旧冻结时钟迁移、**手机感知门控/步骤连续性/未拿手机零泄露/put 后再次隐藏**、**AI 世界叙事（LLM/模板/状态签名失效）+ 工具引用（手机消息/网页）+ 单轮回灌观测 + 引用正文不进叙事 agent**）+ QQ 安装包 13 项 | 全量 **349 passed, 1 skipped**；见 `STANDALONE_ACCEPTANCE.md §8/§9/§10/§11` |
 | 构建产物 | Web release（33 MB）、Windows x64 release（`galaxy_ui.exe` + `flutter_windows.dll` + `data/`） | 构建成功；桌面端启动验证窗口标题 `Galaxy Person Hub`、进程响应正常 |
 

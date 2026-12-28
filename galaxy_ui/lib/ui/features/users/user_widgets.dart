@@ -25,9 +25,9 @@ class UserAvatar extends StatelessWidget {
           shape: BoxShape.circle,
           gradient: grad,
           border: ring ? Border.all(color: Colors.white.withValues(alpha: 0.65), width: 1.6) : null,
-          boxShadow: [
-            BoxShadow(color: grad.colors.first.withValues(alpha: 0.42), blurRadius: size * 0.42, offset: const Offset(0, 4)),
-          ],
+          boxShadow: kDesktopMinimal
+              ? [BoxShadow(color: Colors.black.withValues(alpha: 0.35), blurRadius: size * 0.28, offset: const Offset(0, 3))]
+              : [BoxShadow(color: grad.colors.first.withValues(alpha: 0.42), blurRadius: size * 0.42, offset: const Offset(0, 4))],
         ),
         child: Stack(
           alignment: Alignment.center,
@@ -52,7 +52,7 @@ class UserAvatar extends StatelessWidget {
                   decoration: BoxDecoration(
                     color: GColors.coral,
                     borderRadius: BorderRadius.circular(8),
-                    border: Border.all(color: const Color(0xFF0B1020), width: 1.3),
+                    border: Border.all(color: kDesktopMinimal ? const Color(0xFF0C0D10) : const Color(0xFF0B1020), width: 1.3),
                   ),
                   child: Text(
                     user.unread > 99 ? '99+' : '${user.unread}',
@@ -122,21 +122,21 @@ class TagChip extends StatelessWidget {
           duration: const Duration(milliseconds: 150),
           padding: const EdgeInsets.fromLTRB(7, 3, 7, 3),
           decoration: BoxDecoration(
-            color: color.withValues(alpha: selected ? 0.24 : 0.10),
+            color: kDesktopMinimal ? (selected ? GColors.accent.withValues(alpha: 0.10) : Colors.white.withValues(alpha: 0.032)) : color.withValues(alpha: selected ? 0.24 : 0.10),
             borderRadius: BorderRadius.circular(8),
-            border: Border.all(color: color.withValues(alpha: selected ? 0.8 : 0.28)),
+            border: Border.all(color: kDesktopMinimal ? (selected ? GColors.accent.withValues(alpha: 0.28) : Colors.white.withValues(alpha: 0.075)) : color.withValues(alpha: selected ? 0.8 : 0.28)),
           ),
           child: Row(
             mainAxisSize: MainAxisSize.min,
             children: [
-              Icon(Icons.tag_rounded, size: 10, color: color.withValues(alpha: 0.9)),
+              Icon(Icons.tag_rounded, size: 10, color: kDesktopMinimal ? GColors.muted : color.withValues(alpha: 0.9)),
               const SizedBox(width: 3),
-              Text(label, style: TextStyle(fontSize: 10.5, fontWeight: FontWeight.w600, color: selected ? GColors.text : color)),
+              Text(label, style: TextStyle(fontSize: 10.5, fontWeight: FontWeight.w600, color: kDesktopMinimal ? (selected ? GColors.text : GColors.textSoft) : (selected ? GColors.text : color))),
               if (onRemove != null) ...[
                 const SizedBox(width: 3),
                 GestureDetector(
                   onTap: onRemove,
-                  child: Icon(Icons.close_rounded, size: 11, color: color.withValues(alpha: 0.8)),
+                  child: Icon(Icons.close_rounded, size: 11, color: kDesktopMinimal ? GColors.muted : color.withValues(alpha: 0.8)),
                 ),
               ],
             ],
@@ -286,25 +286,31 @@ class _UserCardState extends State<UserCard> {
             gradient: LinearGradient(
               begin: Alignment.topLeft,
               end: Alignment.bottomRight,
-              colors: widget.selected
-                  ? [accent.withValues(alpha: 0.18), const Color(0xE6132044)]
-                  : _hover
-                      ? [Colors.white.withValues(alpha: 0.09), const Color(0xD9111C3A)]
-                      : [Colors.white.withValues(alpha: 0.055), const Color(0xB80D1730)],
+              colors: kDesktopMinimal
+                  ? (widget.selected ? [GColors.accent.withValues(alpha: 0.10), const Color(0xFF15171B)] : (_hover ? [const Color(0xFF191B1F), const Color(0xFF131519)] : [const Color(0xFF16181C), const Color(0xFF111316)]))
+                  : widget.selected
+                      ? [accent.withValues(alpha: 0.18), const Color(0xE6132044)]
+                      : _hover
+                          ? [Colors.white.withValues(alpha: 0.09), const Color(0xD9111C3A)]
+                          : [Colors.white.withValues(alpha: 0.055), const Color(0xB80D1730)],
             ),
             border: Border.all(
-              color: widget.selected
-                  ? accent.withValues(alpha: 0.8)
-                  : widget.multiSelected
-                      ? GColors.mint.withValues(alpha: 0.8)
-                      : _hover
-                          ? accent.withValues(alpha: 0.42)
-                          : Colors.white.withValues(alpha: 0.08),
+              color: kDesktopMinimal
+                  ? (widget.selected || widget.multiSelected
+                      ? GColors.accent.withValues(alpha: 0.34)
+                      : (_hover ? Colors.white.withValues(alpha: 0.14) : Colors.white.withValues(alpha: 0.065)))
+                  : (widget.selected
+                      ? accent.withValues(alpha: 0.8)
+                      : widget.multiSelected
+                          ? GColors.mint.withValues(alpha: 0.8)
+                          : _hover
+                              ? accent.withValues(alpha: 0.42)
+                              : Colors.white.withValues(alpha: 0.08)),
               width: widget.selected || widget.multiSelected ? 1.6 : 1,
             ),
             boxShadow: [
               BoxShadow(color: Colors.black.withValues(alpha: 0.3), blurRadius: 20, offset: const Offset(0, 10)),
-              if (widget.selected || _hover) BoxShadow(color: accent.withValues(alpha: widget.selected ? 0.24 : 0.14), blurRadius: 26, offset: const Offset(0, 6)),
+              if (widget.selected || _hover) BoxShadow(color: kDesktopMinimal ? Colors.black.withValues(alpha: 0.34) : accent.withValues(alpha: widget.selected ? 0.24 : 0.14), blurRadius: 26, offset: const Offset(0, 8)),
             ],
           ),
           child: Column(
@@ -455,7 +461,7 @@ class _UserCardState extends State<UserCard> {
         padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
         decoration: BoxDecoration(
           borderRadius: BorderRadius.circular(14),
-          gradient: const LinearGradient(colors: [Color(0xF2162448), Color(0xF20B1228)]),
+          gradient: LinearGradient(colors: kDesktopMinimal ? const [Color(0xF2181A1E), Color(0xF2121417)] : const [Color(0xF2162448), Color(0xF20B1228)]),
           border: Border.all(color: accent.withValues(alpha: 0.8)),
           boxShadow: [BoxShadow(color: accent.withValues(alpha: 0.36), blurRadius: 24)],
         ),
@@ -583,20 +589,26 @@ class _UserListRowState extends State<UserListRow> {
           decoration: BoxDecoration(
             borderRadius: BorderRadius.circular(14),
             gradient: LinearGradient(
-              colors: widget.selected
-                  ? [accent.withValues(alpha: 0.17), const Color(0xCC111D3B)]
-                  : _hover
-                      ? [Colors.white.withValues(alpha: 0.075), const Color(0xB80E1832)]
-                      : [Colors.white.withValues(alpha: 0.04), const Color(0x8C0C152B)],
+              colors: kDesktopMinimal
+                  ? (widget.selected ? [GColors.accent.withValues(alpha: 0.09), const Color(0xFF15171B)] : (_hover ? [const Color(0xFF191B1F), const Color(0xFF131519)] : [const Color(0xFF16181C), const Color(0xFF111316)]))
+                  : widget.selected
+                      ? [accent.withValues(alpha: 0.17), const Color(0xCC111D3B)]
+                      : _hover
+                          ? [Colors.white.withValues(alpha: 0.075), const Color(0xB80E1832)]
+                          : [Colors.white.withValues(alpha: 0.04), const Color(0x8C0C152B)],
             ),
             border: Border.all(
-              color: widget.selected
-                  ? accent.withValues(alpha: 0.7)
-                  : widget.multiSelected
-                      ? GColors.mint.withValues(alpha: 0.7)
-                      : Colors.white.withValues(alpha: _hover ? 0.14 : 0.065),
+              color: kDesktopMinimal
+                  ? (widget.selected || widget.multiSelected
+                      ? GColors.accent.withValues(alpha: 0.30)
+                      : Colors.white.withValues(alpha: _hover ? 0.14 : 0.06))
+                  : (widget.selected
+                      ? accent.withValues(alpha: 0.7)
+                      : widget.multiSelected
+                          ? GColors.mint.withValues(alpha: 0.7)
+                          : Colors.white.withValues(alpha: _hover ? 0.14 : 0.065)),
             ),
-            boxShadow: widget.selected ? [BoxShadow(color: accent.withValues(alpha: 0.18), blurRadius: 18)] : null,
+            boxShadow: widget.selected && !kDesktopMinimal ? [BoxShadow(color: accent.withValues(alpha: 0.18), blurRadius: 18)] : null,
           ),
           child: Row(
             children: [
@@ -759,7 +771,7 @@ class UsersSidebar extends StatelessWidget {
     return Container(
       width: 234,
       decoration: BoxDecoration(
-        gradient: const LinearGradient(begin: Alignment.topCenter, end: Alignment.bottomCenter, colors: [Color(0x990B1228), Color(0x66070B17)]),
+        gradient: LinearGradient(begin: Alignment.topCenter, end: Alignment.bottomCenter, colors: kDesktopMinimal ? const [Color(0xCC111316), Color(0xCC0C0D10)] : const [Color(0x990B1228), Color(0x66070B17)]),
         border: Border(right: BorderSide(color: Colors.white.withValues(alpha: 0.055))),
       ),
       child: Column(

@@ -515,24 +515,32 @@ class RingStatCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final p = progress.isNaN ? 0.0 : progress.clamp(0.0, 1.0);
+    final ringColor = kDesktopMinimal ? GColors.accent : color;
     return Container(
       padding: const EdgeInsets.all(14),
-      decoration: BoxDecoration(
-        borderRadius: BorderRadius.circular(18),
-        gradient: LinearGradient(
-          begin: Alignment.topLeft,
-          end: Alignment.bottomRight,
-          colors: [color.withValues(alpha: 0.13), const Color(0xCC0F1934)],
-        ),
-        border: Border.all(color: color.withValues(alpha: 0.26)),
-        boxShadow: [
-          BoxShadow(
-            color: color.withValues(alpha: 0.10),
-            blurRadius: 20,
-            offset: const Offset(0, 8),
-          ),
-        ],
-      ),
+      decoration: kDesktopMinimal
+          ? BoxDecoration(
+              borderRadius: BorderRadius.circular(14),
+              color: const Color(0xFF14161A),
+              border: Border.all(color: const Color(0x10FFFFFF)),
+              boxShadow: [BoxShadow(color: Colors.black.withValues(alpha: 0.24), blurRadius: 20, offset: const Offset(0, 8))],
+            )
+          : BoxDecoration(
+              borderRadius: BorderRadius.circular(18),
+              gradient: LinearGradient(
+                begin: Alignment.topLeft,
+                end: Alignment.bottomRight,
+                colors: [color.withValues(alpha: 0.13), const Color(0xCC0F1934)],
+              ),
+              border: Border.all(color: color.withValues(alpha: 0.26)),
+              boxShadow: [
+                BoxShadow(
+                  color: color.withValues(alpha: 0.10),
+                  blurRadius: 20,
+                  offset: const Offset(0, 8),
+                ),
+              ],
+            ),
       child: Row(
         children: [
           SizedBox(
@@ -543,7 +551,7 @@ class RingStatCard extends StatelessWidget {
               children: [
                 CustomPaint(
                   size: const Size(62, 62),
-                  painter: _RingPainter(progress: p, color: color),
+                  painter: _RingPainter(progress: p, color: ringColor),
                 ),
                 Column(
                   mainAxisSize: MainAxisSize.min,
@@ -558,7 +566,7 @@ class RingStatCard extends StatelessWidget {
                       ),
                     ),
                     const SizedBox(height: 1),
-                    Icon(icon, size: 11, color: color),
+                    Icon(icon, size: 11, color: ringColor),
                   ],
                 ),
               ],

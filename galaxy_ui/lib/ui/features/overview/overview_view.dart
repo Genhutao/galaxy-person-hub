@@ -252,6 +252,38 @@ class _OverviewViewState extends State<OverviewView> {
   }
 
   Widget _buildHeader(BuildContext context, AppController app) {
+    if (kDesktopMinimal) {
+      return MinimalPageHeader(
+        title: '总览',
+        subtitle: '星核状态、服务健康与近期动态',
+        trailing: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            if (_updatedAt != null)
+              Padding(
+                padding: const EdgeInsets.only(right: 6),
+                child: Text('更新于 ${_hms(_updatedAt!)}', style: const TextStyle(fontSize: 10.6, color: GColors.muted)),
+              ),
+            GradientButton(
+              key: const Key('overview_reset_layout'),
+              label: '重置布局',
+              icon: Icons.dashboard_customize_rounded,
+              onPressed: _refreshing ? null : () => app.resetLayouts(),
+              compact: true,
+            ),
+            const SizedBox(width: 8),
+            GradientButton(
+              key: const Key('overview_refresh'),
+              label: _refreshing ? '刷新中…' : '刷新',
+              icon: Icons.refresh_rounded,
+              onPressed: _refreshing ? null : () => _load(notify: true),
+              primary: true,
+              compact: true,
+            ),
+          ],
+        ),
+      );
+    }
     return Row(
       children: [
         Container(
@@ -495,6 +527,84 @@ class _OverviewViewState extends State<OverviewView> {
     final modelLabel = model.isEmpty
         ? '未配置主模型'
         : (provider.isEmpty ? model : '$provider::$model');
+
+    if (kDesktopMinimal) {
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Wrap(
+            spacing: 12,
+            runSpacing: 10,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            alignment: WrapAlignment.spaceBetween,
+            children: [
+              Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text('$greet，欢迎回来', style: const TextStyle(fontSize: 20, fontWeight: FontWeight.w700, color: GColors.text, letterSpacing: 0.2)),
+                  const SizedBox(height: 5),
+                  Text(
+                    '$identity · 版本 v$version · 心智分组 $groupsCount · 主模型 $modelLabel${effort.isEmpty ? '' : ' · 推理 $effort'}',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(fontSize: 11.3, color: GColors.muted),
+                  ),
+                ],
+              ),
+              Wrap(
+                spacing: 8,
+                runSpacing: 8,
+                children: [
+                  GradientButton(
+                    key: const Key('overview_new_user'),
+                    label: '新建用户',
+                    icon: Icons.person_add_alt_1_rounded,
+                    primary: true,
+                    compact: true,
+                    onPressed: () => app.openUser(AppController.newUserSignal),
+                  ),
+                  GradientButton(
+                    key: const Key('overview_open_users'),
+                    label: '进入用户管理',
+                    icon: Icons.people_alt_rounded,
+                    compact: true,
+                    onPressed: () => app.selectTabById('users'),
+                  ),
+                  GradientButton(
+                    key: const Key('overview_refresh_all'),
+                    label: '刷新全部',
+                    icon: Icons.sync_rounded,
+                    compact: true,
+                    onPressed: () {
+                      app.refreshAll();
+                      app.toast('已触发全局刷新', kind: ToastKind.info);
+                    },
+                  ),
+                ],
+              ),
+            ],
+          ),
+          const SizedBox(height: 16),
+          LayoutBuilder(
+            builder: (context, c) {
+              final cols = c.maxWidth >= 720 ? 4 : 2;
+              final gap = 10.0;
+              final tileW = (c.maxWidth - gap * (cols - 1)) / cols;
+              return Wrap(
+                spacing: gap,
+                runSpacing: gap,
+                children: [
+                  _HeroMetric(width: tileW, label: '用户总数', value: usersTotal, icon: Icons.groups_rounded, color: GColors.accent, hint: usersTotal == null ? '用户目录不可用' : '星图档案'),
+                  _HeroMetric(width: tileW, label: '未读消息', value: unread, icon: Icons.mark_chat_unread_rounded, color: GColors.amber, hint: unread == null ? '用户目录不可用' : '待回应的关注'),
+                  _HeroMetric(width: tileW, label: 'Outbox 待发', value: pendingOutbox, icon: Icons.outbox_rounded, color: GColors.sky, hint: '等待通道投递'),
+                  _HeroMetric(width: tileW, label: '事件总数', value: eventCount, icon: Icons.bolt_rounded, color: GColors.violet, hint: '时间河脉冲'),
+                ],
+              );
+            },
+          ),
+        ],
+      );
+    }
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -1902,6 +2012,67 @@ class _DashCardState extends State<_DashCard> {
   @override
   Widget build(BuildContext context) {
     final a = widget.meta.accent;
+    if (kDesktopMinimal) {
+      return MouseRegion(
+        onEnter: (_) => setState(() => _hover = true),
+        onExit: (_) => setState(() => _hover = false),
+        child: AnimatedContainer(
+          duration: const Duration(milliseconds: 240),
+          curve: Curves.easeOutCubic,
+          decoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(16),
+            color: _hover ? const Color(0xFF17191D) : const Color(0xFF131519),
+            border: Border.all(color: Colors.white.withValues(alpha: _hover ? 0.12 : 0.065)),
+            boxShadow: [BoxShadow(color: Colors.black.withValues(alpha: _hover ? 0.38 : 0.28), blurRadius: _hover ? 30 : 24, offset: Offset(0, _hover ? 14 : 10))],
+          ),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Padding(
+                padding: const EdgeInsets.fromLTRB(18, 13, 12, 10),
+                child: Row(
+                  children: [
+                    Icon(widget.meta.icon, size: 16, color: const Color(0xFFA9A8A1)),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(widget.meta.title, style: const TextStyle(fontSize: 14.2, fontWeight: FontWeight.w600, color: GColors.text, letterSpacing: 0.1)),
+                          const SizedBox(height: 1),
+                          Text(widget.meta.subtitle, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 10.4, color: GColors.muted, letterSpacing: 0.1)),
+                        ],
+                      ),
+                    ),
+                    Tooltip(
+                      message: '按住拖动调整卡片顺序',
+                      child: ReorderableDragStartListener(
+                        index: widget.dragIndex,
+                        child: MouseRegion(
+                          cursor: SystemMouseCursors.grab,
+                          child: AnimatedContainer(
+                            key: widget.dragHandleKey,
+                            duration: const Duration(milliseconds: 180),
+                            padding: const EdgeInsets.all(6),
+                            decoration: BoxDecoration(
+                              color: _hover ? Colors.white.withValues(alpha: 0.05) : Colors.transparent,
+                              borderRadius: BorderRadius.circular(8),
+                            ),
+                            child: Icon(Icons.drag_indicator_rounded, size: 16, color: _hover ? GColors.textSoft : const Color(0xFF66655F)),
+                          ),
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              const Divider(height: 1, thickness: 1, color: Color(0x12FFFFFF)),
+              Padding(padding: const EdgeInsets.fromLTRB(18, 14, 18, 16), child: widget.child),
+            ],
+          ),
+        ),
+      );
+    }
     return MouseRegion(
       onEnter: (_) => setState(() => _hover = true),
       onExit: (_) => setState(() => _hover = false),
@@ -2117,6 +2288,43 @@ class _HeroMetric extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    if (kDesktopMinimal) {
+      return Container(
+        width: width,
+        padding: const EdgeInsets.fromLTRB(13, 11, 13, 11),
+        decoration: BoxDecoration(
+          borderRadius: BorderRadius.circular(12),
+          color: const Color(0xFF15171B),
+          border: Border.all(color: const Color(0x12FFFFFF)),
+        ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                Icon(icon, size: 13, color: Color.lerp(color, GColors.textSoft, 0.45)),
+                const Spacer(),
+              ],
+            ),
+            const SizedBox(height: 8),
+            if (value == null)
+              const Text('—', style: TextStyle(fontSize: 27, fontWeight: FontWeight.w700, color: GColors.muted, height: 1.05))
+            else
+              TweenAnimationBuilder<double>(
+                tween: Tween<double>(begin: 0, end: value!.toDouble()),
+                duration: const Duration(milliseconds: 900),
+                curve: Curves.easeOutCubic,
+                builder: (context, v, _) => Text('${v.round()}',
+                    style: const TextStyle(fontSize: 27, fontWeight: FontWeight.w700, color: GColors.text, height: 1.05, fontFeatures: [FontFeature.tabularFigures()])),
+              ),
+            const SizedBox(height: 5),
+            Text(label, style: const TextStyle(fontSize: 11.4, fontWeight: FontWeight.w500, color: GColors.textSoft)),
+            const SizedBox(height: 1),
+            Text(hint, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 9.5, color: GColors.muted)),
+          ],
+        ),
+      );
+    }
     return Container(
       width: width,
       padding: const EdgeInsets.fromLTRB(12, 10, 12, 10),
@@ -2221,6 +2429,49 @@ class _ServiceTile extends StatelessWidget {
         ? GColors.amber
         : (online ? GColors.mint : GColors.coral);
     final statusText = checking ? '检测中' : (online ? '在线' : '离线');
+    if (kDesktopMinimal) {
+      return Container(
+        padding: const EdgeInsets.fromLTRB(12, 11, 12, 11),
+        decoration: BoxDecoration(
+          borderRadius: BorderRadius.circular(12),
+          color: const Color(0xFF15171B),
+          border: Border.all(color: const Color(0x12FFFFFF)),
+        ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                Icon(icon, size: 14.5, color: Color.lerp(color, GColors.textSoft, 0.4)),
+                const SizedBox(width: 7),
+                Expanded(child: Text(name, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 12.3, fontWeight: FontWeight.w600, color: GColors.text))),
+                Container(
+                  width: 5,
+                  height: 5,
+                  decoration: BoxDecoration(shape: BoxShape.circle, color: statusColor),
+                ),
+                const SizedBox(width: 4),
+                Text(statusText, style: TextStyle(fontSize: 9.8, fontWeight: FontWeight.w500, color: statusColor)),
+              ],
+            ),
+            const SizedBox(height: 8),
+            Text(caption, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 10, color: GColors.muted)),
+            const SizedBox(height: 3),
+            Row(
+              children: [
+                Text('v$version', style: const TextStyle(fontSize: 10.2, color: GColors.textSoft, fontWeight: FontWeight.w600, fontFamily: 'Consolas')),
+                const SizedBox(width: 6),
+                Expanded(child: Text(detail, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 9.8, color: GColors.muted, fontFamily: 'Consolas'))),
+              ],
+            ),
+            if (extra != null) ...[
+              const SizedBox(height: 3),
+              Text(extra!, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 9.4, color: GColors.muted)),
+            ],
+          ],
+        ),
+      );
+    }
     return Container(
       padding: const EdgeInsets.fromLTRB(11, 10, 11, 10),
       decoration: BoxDecoration(
