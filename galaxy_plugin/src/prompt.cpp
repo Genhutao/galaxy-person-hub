@@ -198,6 +198,14 @@ std::string build_world_text(const json& w) {
     }
     os << "对象：";
     json objs = w.value("objects", json::array());
+    bool phone_held = false;
+    if (objs.is_array()) {
+        for (const auto& o : objs) {
+            if (o.is_object() && jstr(o, "id", "") == "phone" && jstr(o, "location", "") == "held") {
+                phone_held = true;
+            }
+        }
+    }
     if (objs.is_array() && !objs.empty()) {
         bool first = true;
         for (const auto& o : objs) {
@@ -241,7 +249,16 @@ std::string build_world_text(const json& w) {
         for (const auto& o : obs) {
             if (!o.is_object()) continue;
             if (!jbool(o, "noticed", true)) continue;
-            noticed.push_back(utf8_truncate(jstr(o, "text", ""), 100));
+            std::string otxt = jstr(o, "text", "");
+            // Phone perception gate: observations produced by phone actions/replies
+            // carry message content; they may only enter the prompt while the phone
+            // is in the AI's hand. (Memory of what was read while held may still be
+            // written explicitly via memory_writes / conversation history.)
+            if (!phone_held && (otxt.find("手机") != std::string::npos ||
+                                jstr(o, "source", "").find("phone") != std::string::npos)) {
+                continue;
+            }
+            noticed.push_back(utf8_truncate(otxt, 100));
         }
         if (!noticed.empty()) {
             os << "最近观察：";

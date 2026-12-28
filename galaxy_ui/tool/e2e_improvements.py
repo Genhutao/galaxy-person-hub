@@ -329,7 +329,91 @@ def run_world_time(pg: Page, res: Results):
     res.check("world page shows live time + 实时时间 badge + today's date",
               t["date"] == today_sh() and "实时时间" in txt and t["date"] in txt and "同步现实时间" in txt,
               f"date={t['date']} len={len(txt)}")
+
+    # ---- no forced AI actions; phone is a read-only observer view ---------------
+    forced_buttons = []
+    for label in ["环顾四周", "拿起手机", "放回书桌"]:
+        forced_buttons += find(pg, label, ["button"])
+    gone_text = ["人类观察者通道", "点击应用图标", "world_look_btn", "world_take_phone"]
+    res.check("forced AI action buttons removed from World page (环顾四周/拿起手机/放回书桌)",
+              not forced_buttons and all(x not in txt for x in gone_text),
+              f"buttons={[b['label'] for b in forced_buttons]} text={[x for x in gone_text if x in txt]}")
+    res.check("phone is a read-only observer view while AI has not taken it",
+              "只读观察" in txt and "AI 尚未拿起手机" in txt and "未拿手机 · 内容不会推送给 AI" in txt,
+              f"len={len(txt)}")
     shot(pg, "imp_06_world_live")
+
+    # ---- phone perception gate + step continuity (live isolated Hub) -----------
+    secret = "新到的龙井"
+    obs_inbox = api_get("/api/phone")
+    res.check("seeded external messages wait in the phone inbox (observer oversight, phone on desk)",
+              obs_inbox.get("held") is False and obs_inbox.get("pending", 0) >= 1
+              and any(secret in (m.get("content") or "") for m in obs_inbox.get("messages", [])),
+              f"pending={obs_inbox.get('pending')}")
+    code, ctx0 = hub_post("/api/context", {"text": "现在几点了", "thread_id": "thr_e2e_gate"})
+    psec0 = [s for s in ctx0.get("sections", []) if s.get("name") == "phone"]
+    res.check("unheld phone: AI prompt has no message content/counts (context system/messages/environment)",
+              code == 200 and ctx0.get("phone", {}).get("held") is False
+              and secret not in ctx0.get("system", "")
+              and secret not in json.dumps(ctx0.get("messages", []), ensure_ascii=False)
+              and secret not in json.dumps(ctx0.get("environment", {}), ensure_ascii=False)
+              and bool(psec0) and "未拿在手上" in psec0[0].get("text", "") and "未读" not in psec0[0].get("text", ""),
+              f"code={code} len={len(ctx0.get('system', ''))}")
+
+    code, look0 = hub_post("/api/world/act", {"intent": "phone_look", "target": "phone"})
+    res.check("phone_look before taking phone is rejected (step continuity)",
+              code == 200 and look0.get("ok") is False and "not held" in str(look0.get("error", "")),
+              str(look0)[:140])
+    code, take = hub_post("/api/world/act", {"intent": "take", "target": "phone"})
+    res.check("take phone succeeds and delivers queued external message",
+              code == 200 and take.get("ok") is True and "拿到" in str(take.get("observation", "")),
+              str(take.get("observation", ""))[:100])
+
+    code, ctx1 = hub_post("/api/context", {"text": "看看手机", "thread_id": "thr_e2e_gate"})
+    res.check("held phone: AI prompt now exposes delivered message content",
+              code == 200 and secret in ctx1.get("system", ""), f"len={len(ctx1.get('system', ''))}")
+
+    # UI reload while phone is held: read-only held screen, still no action buttons.
+    pg.reload(wait_until="load")
+    pg.wait_for_timeout(8200)
+    enable_semantics(pg)
+    go(pg, "world", wait=4200)
+    txt_held = wait_sem(pg, ["AI 手持中", "只读观察"], timeout=16)
+    held_forced = []
+    for label in ["环顾四周", "拿起手机", "放回书桌"]:
+        held_forced += find(pg, label, ["button"])
+    res.check("held phone renders read-only phone screen (AI 手持中) with no forced buttons",
+              "AI 手持中" in txt_held and not held_forced, f"len={len(txt_held)} buttons={[b['label'] for b in held_forced]}")
+    shot(pg, "imp_06b_world_phone_held")
+
+    code, look1 = hub_post("/api/world/act", {"intent": "phone_look", "target": "phone"})
+    res.check("phone_look while held shows the message content",
+              code == 200 and look1.get("ok") is True and secret in json.dumps(look1, ensure_ascii=False),
+              str(look1.get("observation", ""))[:80])
+    code, put = hub_post("/api/world/act", {"intent": "put", "target": "phone", "params": {"container": "desk"}})
+    res.check("put phone back succeeds", code == 200 and put.get("ok") is True, str(put)[:120])
+    code, look2 = hub_post("/api/world/act", {"intent": "phone_look", "target": "phone"})
+    res.check("phone_look after putting the phone back is rejected again",
+              code == 200 and look2.get("ok") is False and "not held" in str(look2.get("error", "")), str(look2)[:120])
+
+    code, ctx2 = hub_post("/api/context", {"text": "现在几点了", "thread_id": "thr_e2e_gate2"})
+    rec2 = ctx2.get("environment", {}).get("dynamic", {}).get("recent_changes", [])
+    res.check("after put: AI prompt again hides phone content/counts incl. recent changes & observations",
+              code == 200 and ctx2.get("phone", {}).get("held") is False
+              and secret not in ctx2.get("system", "")
+              and secret not in json.dumps(ctx2.get("messages", []), ensure_ascii=False)
+              and secret not in json.dumps(ctx2.get("environment", {}), ensure_ascii=False)
+              and "手机" not in json.dumps(rec2, ensure_ascii=False),
+              f"recent={str(rec2)[:100]}")
+
+    pg.reload(wait_until="load")
+    pg.wait_for_timeout(8200)
+    enable_semantics(pg)
+    go(pg, "world", wait=4200)
+    txt_back = wait_sem(pg, ["AI 尚未拿起手机", "未拿手机 · 内容不会推送给 AI"], timeout=16)
+    res.check("world UI returns to the locked desk screen after the phone is put back",
+              "AI 尚未拿起手机" in txt_back and "未拿手机 · 内容不会推送给 AI" in txt_back, f"len={len(txt_back)}")
+    shot(pg, "imp_06c_world_phone_back")
 
     # Pin the clock manually via API, reload, and verify the UI shows 手动设定.
     code, _ = hub_post("/api/maintenance/time", {"set": "2026-01-02 08:30"})

@@ -737,6 +737,7 @@ json PersonHub::surroundings_locked(bool allow_weather_sync) {
     json daylog = daylog_load(db_, cfg_);
     ensure_props(db_, scene);  // fixed anchors are materialized for the current scene
     json phone = phone_object(db_);
+    const bool phone_held = jstr(phone, "location", "") == "held";
     json phone_dyn = phone_dynamic(db_, phone, body);
     json env_props = props_for_scene(db_, scene);
     json world = world_.look("room", true);
@@ -795,6 +796,30 @@ json PersonHub::surroundings_locked(bool allow_weather_sync) {
             summary = "注册场景道具：" + names;
         } else summary = jstr(p, "observation", topic);
         if (summary.empty()) continue;
+        // Phone perception gate: while the phone is not in the AI's hand, phone-derived
+        // changes (take/look/reply/outbox, screen text, message content) must not enter
+        // the AI-facing surroundings/prompt (nor the environment used to build it).
+        // Human oversight can still read /api/events and /api/actions.
+        if (!phone_held) {
+            std::string intent = jstr(p, "intent", "");
+            std::string target = jstr(p, "target", "");
+            std::string doing = jstr(p, "doing", "");
+            bool phone_related = target == "phone" || intent.rfind("phone", 0) == 0 ||
+                                 intent == "take_phone" || intent == "use_phone" || intent == "put_phone" ||
+                                 doing.find("手机") != std::string::npos || summary.find("手机") != std::string::npos;
+            if (!phone_related && p.contains("tools") && p["tools"].is_array()) {
+                for (const auto& t : p["tools"]) {
+                    if (!t.is_object()) continue;
+                    std::string tn = jstr(t, "tool", jstr(t, "name", ""));
+                    if (tn == "take_phone" || tn == "use_phone" || tn == "put_phone" ||
+                        tn == "send_message" || tn.rfind("phone", 0) == 0) {
+                        phone_related = true;
+                        break;
+                    }
+                }
+            }
+            if (phone_related) continue;
+        }
         recent.push_back({{"topic", topic}, {"summary", utf8_truncate(summary, 160)},
                           {"at", jstr(*it, "occurred_at", jstr(*it, "at", ""))}});
         ++n;

@@ -1265,7 +1265,9 @@ json PersonHub::chat_impl_locked(const ChatParams& p) {
         {"unknown_citations", unknown_citations},
         {"provider", meta},
         {"l4_gate", gate_state},
-        {"phone", phone_summary_locked("", "", 20)},
+        // AI-gated phone view: while the phone is not held, the turn response
+        // carries no message content/counts either (same gate as the prompt).
+        {"phone", phone_prompt_locked(tid)},
         {"local_worker", lw},
         {"prompt", prompt_resp},
         {"self_state", ss_fresh},

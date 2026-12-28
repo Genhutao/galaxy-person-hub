@@ -489,3 +489,104 @@ def test_world_clock_migrates_legacy_frozen_system_row(factory):
     assert t["source"] == "system" and abs(t["epoch_ms"] - _real_ms()) < 5000, t
     expected = datetime.now(SH)
     assert t["date"] == expected.strftime("%Y-%m-%d") and t["hour"] == expected.hour, t
+
+
+# ---------------------------------------------------------------------------
+# 6. Phone perception gate + step continuity (no forced AI actions)
+# ---------------------------------------------------------------------------
+
+
+def test_phone_gating_unheld_hidden_and_step_continuity(factory):
+    """The main AI must never receive phone content/counts while the phone is on
+    the desk; take -> look -> reply -> put must be strictly chained."""
+    srv = factory(name="ui_phone_gate", env=_env())
+    c = srv.client
+    secret = "手机内私密内容-UNHELD-9f3a"
+    q = c.post("/api/ingress/qq", {"text": secret, "user_id": "u-gate", "sender": "小蓝", "channel": "u-gate"})
+    assert q["ok"] is True and q["queued"] is True and q["triggered"] is False and q["gated"] == "phone"
+    msg_id = q["message_id"]
+
+    # ---- unheld: every AI-facing surface hides content and counts -----------
+    ctx = c.post("/api/context", {"text": "现在几点了", "thread_id": "thr_gate_ctx"})
+    assert secret not in json.dumps(ctx, ensure_ascii=False)
+    phone_sec = [s for s in ctx["sections"] if s["name"] == "phone"][0]["text"]
+    assert "未拿在手上" in phone_sec and "未读" not in phone_sec, phone_sec
+    assert "1 条" not in phone_sec and "未读=1" not in phone_sec
+
+    prep = c.post("/api/dsh/prepare", {"text": "在吗", "thread_id": "thr_gate_prep", "zero_tool": True})
+    assert prep["ok"] is True
+    assert secret not in json.dumps(prep, ensure_ascii=False), "unheld inbox leaked into /api/dsh/prepare"
+    ph = prep["phone"]
+    assert ph["held"] is False and ph["messages"] == [] and ph["pending"] is None
+    assert ph.get("unread", 0) == 0 and ph["state"]["unread"] == 0 and ph["state"]["screen"] == "off"
+    assert "screen_lines" not in ph or not ph["screen_lines"]
+    assert prep["environment"]["dynamic"]["phone"]["held"] is False
+    assert not prep["environment"]["dynamic"]["phone"]["screen_lines"]
+    assert secret not in prep["system"]
+
+    # /api/chat prompt and response snapshot are both AI-gated.
+    chat = c.post("/api/chat", {"text": "现在几点了", "thread_id": "thr_gate_chat", "provider": "auto", "include_prompt": True})
+    assert chat["ok"] is True, chat
+    assert secret not in json.dumps(chat, ensure_ascii=False), "unheld inbox leaked into /api/chat"
+    assert secret not in chat.get("prompt", {}).get("system", "")
+    cph = chat["phone"]
+    assert cph["held"] is False and cph["messages"] == [] and cph["pending"] is None
+    assert cph.get("unread", 0) == 0 and cph.get("state", {}).get("unread") == 0
+    assert cph.get("state", {}).get("screen") == "off"
+
+    # Human observer view may still show the inbox for oversight (explicitly labelled observer).
+    obs = c.get("/api/phone")
+    assert obs["view"] == "observer" and obs["held"] is False and obs["pending"] == 1
+    assert any(m["id"] == msg_id for m in obs["messages"])
+
+    # ---- continuity: phone_look / phone_reply before taking -> rejected -----
+    look0 = c.post("/api/world/act", {"intent": "phone_look", "target": "phone", "thread_id": "thr_gate_chat"})
+    assert look0["ok"] is False and "not held" in look0["error"], look0
+    assert secret not in json.dumps(look0, ensure_ascii=False)
+    rep0 = c.post("/api/world/act", {"intent": "phone_reply", "target": "phone", "params": {"content": "好的"},
+                                     "thread_id": "thr_gate_chat"})
+    assert rep0["ok"] is False and "not held" in rep0["error"], rep0
+
+    # ---- take phone: queued message becomes delivered; AI may now see it ----
+    take = c.post("/api/world/act", {"intent": "take", "target": "phone", "thread_id": "thr_gate_chat"})
+    assert take["ok"] is True and "拿到" in take["observation"], take
+    assert c.get("/api/environment")["phone"]["held"] is True
+    ctx_held = c.post("/api/context", {"text": "看看手机", "thread_id": "thr_gate_ctx"})
+    assert secret in ctx_held["system"], "held phone should expose delivered messages to the AI"
+    look1 = c.post("/api/world/act", {"intent": "phone_look", "target": "phone", "thread_id": "thr_gate_chat"})
+    assert look1["ok"] is True and secret in json.dumps(look1, ensure_ascii=False)
+    # take again is rejected (already held) — no duplicate delivery.
+    again = c.post("/api/world/act", {"intent": "take", "target": "phone", "thread_id": "thr_gate_chat"})
+    assert again["ok"] is False, again
+
+    # ---- put phone back: no longer held; look/reply rejected; prompt hides again
+    put = c.post("/api/world/act", {"intent": "put", "target": "phone", "params": {"container": "desk"},
+                                    "thread_id": "thr_gate_chat"})
+    assert put["ok"] is True
+    assert c.get("/api/environment")["phone"]["held"] is False
+    look2 = c.post("/api/world/act", {"intent": "phone_look", "target": "phone", "thread_id": "thr_gate_chat"})
+    assert look2["ok"] is False and "not held" in look2["error"], look2
+    rep2 = c.post("/api/world/act", {"intent": "phone_reply", "target": "phone", "params": {"content": "好的"},
+                                     "thread_id": "thr_gate_chat"})
+    assert rep2["ok"] is False and "not held" in rep2["error"], rep2
+    ctx_after = c.post("/api/context", {"text": "现在几点了", "thread_id": "thr_gate_ctx2"})
+    # AI prompt inputs (system/messages/sections) and the environment embedded in
+    # them must not carry the old phone content once the phone is back on the desk.
+    assert secret not in ctx_after["system"], "phone content leaked into system prompt after putting the phone back"
+    assert secret not in json.dumps(ctx_after["messages"], ensure_ascii=False)
+    assert secret not in json.dumps(ctx_after["environment"], ensure_ascii=False)
+    assert secret not in json.dumps(ctx_after["sections"], ensure_ascii=False)
+    phone_after = [s for s in ctx_after["sections"] if s["name"] == "phone"][0]["text"]
+    assert "未拿在手上" in phone_after and "未读" not in phone_after, phone_after
+    recent_after = ctx_after["environment"]["dynamic"].get("recent_changes", [])
+    assert "手机" not in json.dumps(recent_after, ensure_ascii=False), "phone recent change leaked while unheld"
+    assert ctx_after["phone"]["held"] is False and ctx_after["phone"]["messages"] == []
+    chat_after = c.post("/api/chat", {"text": "现在几点了", "thread_id": "thr_gate_chat2", "provider": "auto",
+                                      "include_prompt": True})
+    assert chat_after["ok"] is True
+    prompt_after = chat_after.get("prompt", {})
+    assert secret not in prompt_after.get("system", ""), "phone content leaked into /api/chat prompt"
+    assert secret not in json.dumps(prompt_after.get("messages", []), ensure_ascii=False)
+    assert secret not in json.dumps(chat_after.get("environment", {}), ensure_ascii=False)
+    assert chat_after["phone"]["held"] is False and chat_after["phone"]["messages"] == []
+    assert chat_after["phone"].get("state", {}).get("unread") == 0

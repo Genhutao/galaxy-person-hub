@@ -169,3 +169,36 @@ python -m galaxy_qq_bridge --home <QQ_HOME> status | ensure [--download-only] | 
 4. **世界时钟**：`source=system` 时每次读取用真实墙上时钟 + offset，手动 `set` 后固定（`manual`）直到点击「同步现实时间」；`GALAXY_CLOCK_START` 的确定性回放行为保持不变（selftest 覆盖）。
 5. **浏览器 E2E 点击方式**：弹窗主操作按钮（`GradientButton`）无 Flutter 语义节点，E2E 由对话框「取消」按钮相对位置点击，并以 Hub API 结果、DOM 输入值与截图交叉验证（50/50 通过）；真实用户鼠标点击路径相同位置。
 6. **QQ 进程数动态变化**：个人 QQ 会周期性增减进程（观察 9–11 个），页面/断言按实时数量显示，不写死 9。
+
+
+---
+
+## 10. 阶段追加：移除强制 AI 动作按钮 + 手机感知门控与步骤连续性收紧（2026-12-28 晚）
+
+按用户纠偏：世界应为 AI 模拟真实世界而非日程表；绝不强制主 AI 执行任何动作阶段；严格校验上下步动作衔接；主 AI 未拿手机时不得向它推送手机内信息。
+
+### 10.1 改动内容
+
+| 项 | 实现 |
+|---|---|
+| 删除强制动作按键 | `world_view.dart` 删除「环顾四周」「拿起手机」「放回书桌」三个动作按钮及 `_worldAct` 处理；世界页 hero 仅保留环境校正类按钮「同步现实时间」「刷新天气」。`galaxy_repository.worldAct` 保留为 API 封装（不再被 UI 调用）。 |
+| 模拟手机改为只读观察 | `world_phone.dart`：移除全部观察者交互（应用图标/返回/回桌面/弹窗忽略/Dock 快捷操作），`WorldPhoneFrame` 改为只读；**未拿手机时渲染「手机在桌上 · AI 尚未拿起手机」锁定屏**（不显示屏幕内容/消息），仅在 AI 自己持有手机时显示当前手机屏；文案明确「只读观察 · 手机界面仅由主 AI 自己的动作切换」。`world_view.dart` 移除 `_phoneAct`/`_dismissPopup`/`_buildDock`/`_frameBusy`/`_PopupCard.onDismiss`，手机面板标注「只读观察 · 手机仅由主 AI 自己的动作改变」「未拿手机 · 内容不会推送给 AI」，收件箱标注「人类观察视图（不属于主 AI 输入）」。 |
+| 手机感知门控收紧 | 主 AI 输入在未拿手机时零手机消息内容/数量：既有 `phone_prompt_locked`（prompt phone section 隐藏内容/未读/待回复/消息列表）、`phone_dynamic`（surroundings phone 隐藏屏幕/未读/计数）、`build_world_text`（phone 对象 state 归零 + 标注未拿）之外，本轮补齐两处历史泄漏：① `surroundings_locked` 的 `recent_changes` 在未拿手机时跳过手机相关条目（target=phone、phone* intent、take/use/put_phone 工具、doing/摘要含「手机」）；② `build_world_text` 的「最近观察」在未拿手机时跳过手机相关观察（文本含「手机」或 source 含 phone）。③ `/api/chat` 响应的 `phone` 字段由观察者摘要改为 `phone_prompt_locked` 的 AI 门控视图（`/api/turn`、`/api/dsh/turn`、`/api/context`、`/api/turn/prepare`、`/api/dsh/prepare` 本就使用门控视图）。 |
+| 步骤连续性（验证与保持） | `take` 是唯一送达入口（`execute_action_locked`：take phone 才 `phone_deliver_pending_locked` 并显示「有 N 条新消息」）；`phone_look` / `phone_reply` 在未持有或已放回时一律拒绝（`phone is not held; take the phone first`）；重复 take 拒绝；`put` 后清屏、新消息重新排队。`world_observe` 中 phone 观察（如「拿起了手机」「在手机上回复：…」）仅当手机在手上时进入 AI 上下文。 |
+| 测试 | 新增 `test_phone_gating_unheld_hidden_and_step_continuity`（`tests/test_ui_improvements_backend.py`）：未拿手机时 context/prepare/chat 的 prompt、environment、recent_changes 均无消息内容与未读计数；`phone_look`/`phone_reply` 未持有被拒；take 后送达可见；重复 take 被拒；put 后 look/reply 再次被拒，新上下文（system/messages/environment/recent_changes）与观察无手机内容。E2E 在隔离栈上做同一链路的真实浏览器/API 校验。 |
+
+### 10.2 验收结果（最终）
+
+- **Flutter**：`dart analyze lib test` → **0 error / 0 warning**（21 条 info）；`flutter test` → **56 passed**。
+- **Playwright 真实浏览器 E2E**（隔离 Hub 18193 + 隔离 QQ Bridge 18195 + 网关 18196，重新构建 Web）：`e2e_playwright.py` → **22/22**；`e2e_improvements.py` → **63/63**（含世界页无强制动作按钮/手机只读、未拿手机 prompt 无「新到的龙井」、`phone_look` 被拒 → `take` → 可见 → `look` → `put` → 再次拒绝/隐藏、UI 锁定桌面与「AI 手持中」只读屏），0 控制台错误。截图 `artifacts/e2e_imp_06*_world_*.png`，精选 `docs/screenshots/15_world_live_time.jpg`、`15b_world_phone_held.jpg`。
+- **Galaxy pytest 全量**（29 文件）：**348 passed, 1 skipped**（5m59s；新增门控测试 1 项）。定向：`test_ui_improvements_backend.py` 9 passed；`test_galaxy_plugin.py + test_standalone_core.py + test_standalone.py` 126 passed + 1 skipped；`test_layered_mind + test_phone_gate + test_dsh_zero_tool + test_ui_improvements_backend` 34 passed。
+- **C++**：`galaxy_person.exe --selftest` → **ALL PASSED**；DSH mock **51 passed**。
+- **构建**：Web release 重建；Windows x64 release 重建；窗口标题 `Galaxy Person Hub`、响应正常。
+- **生产**：已部署新 exe + 新 Web 并重启；世界页实测无强制动作按钮、手机锁定桌面只读、实时时间正常；四服务健康；未写入生产数据、未改动生产 L4/模型路由/Provider；个人 QQ 只读未触碰。
+
+### 10.3 如实边界
+
+1. 手机门控针对**主 AI 输入**：人类观察视图（`/api/phone` 默认 observer、`/api/world`、`/api/events`、`/api/actions`、世界页「手机收件箱」）仍可查看手机消息用于监督；界面已标注人类观察视图不属于主 AI 输入。`/api/chat` 响应中的 `phone` 已改为 AI 门控；`/api/ingress` 响应中的 `phone` 仍为 adapter/人类观察摘要（既有测试依赖其排队计数，供适配器/人类核对；不进入主 AI 提示）。
+2. 持有手机期间 AI 看到并记住的内容：`recent_changes`/世界观察在持有期间可包含手机内容（模型在该轮感知）；放回手机后当前感知隐藏，长期记忆需主 AI 自行 `memory_writes` 或再次拿手机查看（收件箱记录保留）。主 AI 自己生成并写入的对话历史/回复/Outbox 内容不视为「推送的手机信息」。
+3. 可选旧 DSH 适配器面板（`dsh-galaxy-person/client.js`，非独立版运行路径、当前未运行）仍保留其调试用「执行世界动作」表单与维护按钮，未纳入本轮独立版 UI 修改；DSH mock 51 项仍通过。若需要，可后续一并移除该旧面板的强制动作入口。
+4. 手机观察者界面为只读，不能手动打开应用/返回/忽略弹窗；这些动作现在只能由主 AI 自己的维护层工具触发（`use_phone` / phone runtime `actor=ai`）；E2E 仅验证到 take/look/put 与只读渲染，未在真实 UI 中驱动 AI 打开 QQ/Bilibili/浏览器（由既有 phone runtime/维护层 pytest 覆盖）。

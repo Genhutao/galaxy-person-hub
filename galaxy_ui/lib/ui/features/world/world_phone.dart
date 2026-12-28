@@ -74,27 +74,15 @@ class WorldPhoneScreen {
 }
 
 /// A deep-space glass phone frame with a breathing halo, scanline and an
-/// [AnimatedSwitcher] screen. Purely presentational: every interaction is
-/// delegated to the World page through [onOpenApp], [onBack] and [onHome].
+/// [AnimatedSwitcher] screen. **Read-only observer view**: the phone state only
+/// changes through the main AI's own actions (maintenance layer / phone
+/// runtime); the human observer can watch but never operate the AI's phone.
+/// While the phone is not held it renders a locked "on the desk" screen and no
+/// message contents or counts (same perception gate as the AI's prompt).
 class WorldPhoneFrame extends StatefulWidget {
   final WorldPhoneScreen screen;
-  final ValueChanged<String> onOpenApp;
-  final VoidCallback onBack;
-  final VoidCallback onHome;
-  final String? busyAction;
-  final Key? backKey;
-  final Key? homeKey;
 
-  const WorldPhoneFrame({
-    super.key,
-    required this.screen,
-    required this.onOpenApp,
-    required this.onBack,
-    required this.onHome,
-    this.busyAction,
-    this.backKey,
-    this.homeKey,
-  });
+  const WorldPhoneFrame({super.key, required this.screen});
 
   @override
   State<WorldPhoneFrame> createState() => _WorldPhoneFrameState();
@@ -156,7 +144,9 @@ class _WorldPhoneFrameState extends State<WorldPhoneFrame>
   @override
   Widget build(BuildContext context) {
     final s = widget.screen;
-    final accent = s.app.isEmpty ? GColors.mint : phoneAppColor(s.app);
+    final accent = !s.held
+        ? GColors.sky
+        : (s.app.isEmpty ? GColors.mint : phoneAppColor(s.app));
     return LayoutBuilder(
       builder: (context, constraints) {
         final maxW = constraints.maxWidth.isFinite
@@ -215,7 +205,13 @@ class _WorldPhoneFrameState extends State<WorldPhoneFrame>
                           gradient: LinearGradient(
                             begin: Alignment.topLeft,
                             end: Alignment.bottomRight,
-                            colors: _bgFor(s.app),
+                            colors: s.held
+                                ? _bgFor(s.app)
+                                : const [
+                                    Color(0xFF0B1526),
+                                    Color(0xFF0A1020),
+                                    Color(0xFF060912),
+                                  ],
                           ),
                         ),
                       ),
@@ -286,15 +282,17 @@ class _WorldPhoneFrameState extends State<WorldPhoneFrame>
                                   ),
                               child: KeyedSubtree(
                                 key: ValueKey<String>(
-                                  '${s.app}|${s.view}|${s.title}|${s.lines.join('\n')}',
+                                  '${s.held}|${s.app}|${s.view}|${s.title}|${s.lines.join('\n')}',
                                 ),
-                                child: s.app.isEmpty
-                                    ? _buildHome(s, accent)
-                                    : _buildApp(s, accent),
+                                child: !s.held
+                                    ? _buildLocked(s, accent)
+                                    : (s.app.isEmpty
+                                          ? _buildHome(s, accent)
+                                          : _buildApp(s, accent)),
                               ),
                             ),
                           ),
-                          _buildNavBar(s, accent),
+                          _buildHomeIndicator(),
                         ],
                       ),
                       Positioned(
@@ -434,9 +432,6 @@ class _WorldPhoneFrameState extends State<WorldPhoneFrame>
                     name: asStr(a['name'], phoneAppLabel(asStr(a['id']))),
                     badge: _badgeFor(s, asStr(a['id'])),
                     highlighted: _hasNew(s, asStr(a['id'])),
-                    enabled: widget.busyAction == null,
-                    busy: widget.busyAction == 'open_app:${asStr(a['id'])}',
-                    onTap: () => widget.onOpenApp(asStr(a['id'])),
                   ),
                 ),
             ],
@@ -493,14 +488,14 @@ class _WorldPhoneFrameState extends State<WorldPhoneFrame>
           Row(
             children: [
               Icon(
-                Icons.touch_app_rounded,
+                Icons.visibility_rounded,
                 size: 11,
                 color: Colors.white.withValues(alpha: 0.4),
               ),
               const SizedBox(width: 4),
               Expanded(
                 child: Text(
-                  '点击应用图标或底部 Dock 切换手机前台（人类观察者通道）',
+                  '只读观察 · 手机界面仅由主 AI 自己的动作切换',
                   maxLines: 2,
                   overflow: TextOverflow.ellipsis,
                   style: TextStyle(
@@ -624,78 +619,104 @@ class _WorldPhoneFrameState extends State<WorldPhoneFrame>
     );
   }
 
-  Widget _buildNavBar(WorldPhoneScreen s, Color accent) {
-    final canBack = s.app.isNotEmpty;
-    final backBusy = widget.busyAction == 'back';
+  Widget _buildHomeIndicator() {
     return Padding(
-      padding: const EdgeInsets.fromLTRB(8, 2, 8, 7),
-      child: Row(
-        children: [
-          SizedBox(
-            width: 40,
-            height: 32,
-            child: canBack
-                ? IconButton(
-                    key: widget.backKey,
-                    padding: EdgeInsets.zero,
-                    constraints: const BoxConstraints.tightFor(
-                      width: 36,
-                      height: 30,
-                    ),
-                    tooltip: '返回上一级 (back)',
-                    onPressed: widget.busyAction == null ? widget.onBack : null,
-                    icon: backBusy
-                        ? const SizedBox(
-                            width: 14,
-                            height: 14,
-                            child: CircularProgressIndicator(
-                              strokeWidth: 1.8,
-                              color: Colors.white70,
-                            ),
-                          )
-                        : Icon(
-                            Icons.arrow_back_rounded,
-                            size: 16,
-                            color: Colors.white.withValues(alpha: 0.72),
-                          ),
-                  )
-                : null,
+      padding: const EdgeInsets.fromLTRB(8, 4, 8, 9),
+      child: Center(
+        child: Container(
+          width: 92,
+          height: 4,
+          decoration: BoxDecoration(
+            color: Colors.white.withValues(alpha: 0.26),
+            borderRadius: BorderRadius.circular(4),
           ),
-          Expanded(
-            child: Center(
-              child: Container(
-                width: 92,
-                height: 4,
-                decoration: BoxDecoration(
-                  color: Colors.white.withValues(alpha: 0.26),
-                  borderRadius: BorderRadius.circular(4),
-                ),
-              ),
+        ),
+      ),
+    );
+  }
+
+  /// Locked "on the desk" screen while the AI has not taken the phone.
+  Widget _buildLocked(WorldPhoneScreen s, Color accent) {
+    return SingleChildScrollView(
+      padding: const EdgeInsets.fromLTRB(22, 34, 22, 18),
+      physics: const NeverScrollableScrollPhysics(),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Container(
+            width: 46,
+            height: 46,
+            decoration: BoxDecoration(
+              color: Colors.white.withValues(alpha: 0.06),
+              borderRadius: BorderRadius.circular(14),
+              border: Border.all(color: Colors.white.withValues(alpha: 0.12)),
+            ),
+            child: Icon(
+              Icons.lock_rounded,
+              size: 22,
+              color: Colors.white.withValues(alpha: 0.55),
             ),
           ),
-          SizedBox(
-            width: 40,
-            height: 32,
-            child: IconButton(
-              key: widget.homeKey,
-              padding: EdgeInsets.zero,
-              constraints: const BoxConstraints.tightFor(width: 36, height: 30),
-              tooltip: '返回手机桌面 (home)',
-              onPressed: widget.busyAction == null ? widget.onHome : null,
-              icon: widget.busyAction == 'home'
-                  ? SizedBox(
-                      width: 14,
-                      height: 14,
-                      child: CircularProgressIndicator(
-                        strokeWidth: 1.8,
-                        color: accent,
-                      ),
-                    )
-                  : Icon(
-                      Icons.home_rounded,
-                      size: 16,
-                      color: Colors.white.withValues(alpha: 0.6),
+          const SizedBox(height: 16),
+          const Text(
+            '手机在桌上',
+            style: TextStyle(
+              fontSize: 22,
+              fontWeight: FontWeight.w800,
+              color: Colors.white,
+              height: 1.15,
+            ),
+          ),
+          const SizedBox(height: 6),
+          Text(
+            'AI 尚未拿起手机',
+            style: TextStyle(
+              fontSize: 12,
+              fontWeight: FontWeight.w600,
+              color: accent,
+            ),
+          ),
+          const SizedBox(height: 14),
+          Text(
+            '只读观察 · 手机屏幕由主 AI 自己的动作点亮，观察者不能代替 AI 操作。未拿起手机时，手机内容、未读数量与屏幕画面都不会进入主 AI 的上下文。',
+            style: TextStyle(
+              fontSize: 10.6,
+              height: 1.58,
+              color: Colors.white.withValues(alpha: 0.55),
+            ),
+          ),
+          const SizedBox(height: 18),
+          Container(
+            width: double.infinity,
+            padding: const EdgeInsets.fromLTRB(11, 9, 11, 9),
+            decoration: BoxDecoration(
+              color: Colors.white.withValues(alpha: 0.045),
+              borderRadius: BorderRadius.circular(12),
+              border: Border.all(color: Colors.white.withValues(alpha: 0.07)),
+            ),
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Padding(
+                  padding: const EdgeInsets.only(top: 1),
+                  child: Icon(
+                    Icons.visibility_off_rounded,
+                    size: 12,
+                    color: Colors.white.withValues(alpha: 0.45),
+                  ),
+                ),
+                const SizedBox(width: 6),
+                Expanded(
+                  child: Text(
+                    '外部消息在手机里排队：只有主 AI 自己拿起手机（take phone）后才会看到并触发回复；放回桌上后新消息重新排队。',
+                    style: TextStyle(
+                      fontSize: 9.8,
+                      height: 1.48,
+                      color: Colors.white.withValues(alpha: 0.5),
                     ),
+                  ),
+                ),
+              ],
             ),
           ),
         ],
@@ -704,167 +725,120 @@ class _WorldPhoneFrameState extends State<WorldPhoneFrame>
   }
 }
 
-class _HomeAppTile extends StatefulWidget {
+class _HomeAppTile extends StatelessWidget {
   final String appId;
   final String name;
   final int badge;
   final bool highlighted;
-  final bool enabled;
-  final bool busy;
-  final VoidCallback onTap;
 
   const _HomeAppTile({
     required this.appId,
     required this.name,
     required this.badge,
     required this.highlighted,
-    required this.enabled,
-    required this.busy,
-    required this.onTap,
   });
 
   @override
-  State<_HomeAppTile> createState() => _HomeAppTileState();
-}
-
-class _HomeAppTileState extends State<_HomeAppTile> {
-  bool _hover = false;
-
-  @override
   Widget build(BuildContext context) {
-    final color = phoneAppColor(widget.appId);
-    return MouseRegion(
-      cursor: widget.enabled
-          ? SystemMouseCursors.click
-          : SystemMouseCursors.basic,
-      onEnter: (_) => setState(() => _hover = true),
-      onExit: (_) => setState(() => _hover = false),
-      child: GestureDetector(
-        key: Key('phone_app_${widget.appId}'),
-        behavior: HitTestBehavior.opaque,
-        onTap: widget.enabled ? widget.onTap : null,
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
+    final color = phoneAppColor(appId);
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Stack(
+          clipBehavior: Clip.none,
           children: [
-            AnimatedScale(
-              scale: _hover && widget.enabled ? 1.08 : 1.0,
-              duration: const Duration(milliseconds: 160),
-              curve: Curves.easeOutCubic,
-              child: Stack(
-                clipBehavior: Clip.none,
-                children: [
-                  Container(
-                    width: 50,
-                    height: 50,
-                    decoration: BoxDecoration(
-                      borderRadius: BorderRadius.circular(16),
-                      gradient: LinearGradient(
-                        begin: Alignment.topLeft,
-                        end: Alignment.bottomRight,
-                        colors: [
-                          color.withValues(alpha: 0.95),
-                          Color.lerp(color, GColors.bg1, 0.52)!,
-                        ],
-                      ),
-                      border: Border.all(
-                        color: Colors.white.withValues(alpha: 0.22),
-                      ),
-                      boxShadow: [
-                        BoxShadow(
-                          color: color.withValues(alpha: _hover ? 0.5 : 0.3),
-                          blurRadius: _hover ? 20 : 12,
-                          offset: const Offset(0, 5),
-                        ),
-                      ],
-                    ),
-                    child: widget.busy
-                        ? const Center(
-                            child: SizedBox(
-                              width: 18,
-                              height: 18,
-                              child: CircularProgressIndicator(
-                                strokeWidth: 2,
-                                color: Colors.white,
-                              ),
-                            ),
-                          )
-                        : Icon(
-                            phoneAppIcon(widget.appId),
-                            size: 23,
-                            color: Colors.white,
-                          ),
+            Container(
+              width: 50,
+              height: 50,
+              decoration: BoxDecoration(
+                borderRadius: BorderRadius.circular(16),
+                gradient: LinearGradient(
+                  begin: Alignment.topLeft,
+                  end: Alignment.bottomRight,
+                  colors: [
+                    color.withValues(alpha: 0.95),
+                    Color.lerp(color, GColors.bg1, 0.52)!,
+                  ],
+                ),
+                border: Border.all(
+                  color: Colors.white.withValues(alpha: 0.22),
+                ),
+                boxShadow: [
+                  BoxShadow(
+                    color: color.withValues(alpha: 0.3),
+                    blurRadius: 12,
+                    offset: const Offset(0, 5),
                   ),
-                  if (widget.badge > 0)
-                    Positioned(
-                      top: -5,
-                      right: -6,
-                      child: Container(
-                        constraints: const BoxConstraints(minWidth: 19),
-                        height: 19,
-                        padding: const EdgeInsets.symmetric(horizontal: 5),
-                        alignment: Alignment.center,
-                        decoration: BoxDecoration(
-                          color: GColors.coral,
-                          borderRadius: BorderRadius.circular(10),
-                          border: Border.all(
-                            color: const Color(0xFF0B1226),
-                            width: 1.5,
-                          ),
-                          boxShadow: [
-                            BoxShadow(
-                              color: GColors.coral.withValues(alpha: 0.55),
-                              blurRadius: 8,
-                            ),
-                          ],
-                        ),
-                        child: Text(
-                          widget.badge > 99 ? '99+' : '${widget.badge}',
-                          style: const TextStyle(
-                            fontSize: 9,
-                            fontWeight: FontWeight.w800,
-                            color: Colors.white,
-                            height: 1.1,
-                          ),
-                        ),
-                      ),
-                    )
-                  else if (widget.highlighted)
-                    Positioned(
-                      top: -3,
-                      right: -3,
-                      child: Container(
-                        width: 10,
-                        height: 10,
-                        decoration: BoxDecoration(
-                          color: GColors.amber,
-                          shape: BoxShape.circle,
-                          border: Border.all(
-                            color: const Color(0xFF0B1226),
-                            width: 1.5,
-                          ),
-                        ),
-                      ),
-                    ),
                 ],
               ),
+              child: Icon(phoneAppIcon(appId), size: 23, color: Colors.white),
             ),
-            const SizedBox(height: 7),
-            Text(
-              widget.name,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              textAlign: TextAlign.center,
-              style: TextStyle(
-                fontSize: 10,
-                fontWeight: FontWeight.w600,
-                color: Colors.white.withValues(
-                  alpha: _hover && widget.enabled ? 0.96 : 0.8,
+            if (badge > 0)
+              Positioned(
+                top: -5,
+                right: -6,
+                child: Container(
+                  constraints: const BoxConstraints(minWidth: 19),
+                  height: 19,
+                  padding: const EdgeInsets.symmetric(horizontal: 5),
+                  alignment: Alignment.center,
+                  decoration: BoxDecoration(
+                    color: GColors.coral,
+                    borderRadius: BorderRadius.circular(10),
+                    border: Border.all(
+                      color: const Color(0xFF0B1226),
+                      width: 1.5,
+                    ),
+                    boxShadow: [
+                      BoxShadow(
+                        color: GColors.coral.withValues(alpha: 0.55),
+                        blurRadius: 8,
+                      ),
+                    ],
+                  ),
+                  child: Text(
+                    badge > 99 ? '99+' : '$badge',
+                    style: const TextStyle(
+                      fontSize: 9,
+                      fontWeight: FontWeight.w800,
+                      color: Colors.white,
+                      height: 1.1,
+                    ),
+                  ),
+                ),
+              )
+            else if (highlighted)
+              Positioned(
+                top: -3,
+                right: -3,
+                child: Container(
+                  width: 10,
+                  height: 10,
+                  decoration: BoxDecoration(
+                    color: GColors.amber,
+                    shape: BoxShape.circle,
+                    border: Border.all(
+                      color: const Color(0xFF0B1226),
+                      width: 1.5,
+                    ),
+                  ),
                 ),
               ),
-            ),
           ],
         ),
-      ),
+        const SizedBox(height: 7),
+        Text(
+          name,
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+          textAlign: TextAlign.center,
+          style: TextStyle(
+            fontSize: 10,
+            fontWeight: FontWeight.w600,
+            color: Colors.white.withValues(alpha: 0.8),
+          ),
+        ),
+      ],
     );
   }
 }

@@ -79,12 +79,6 @@ class _WorldViewState extends State<WorldView> {
     return asBool(envPhone['held']) || asBool(_appsData['phone_held']);
   }
 
-  String? get _frameBusy {
-    final b = _busy;
-    if (b == null || !b.startsWith('phone:')) return null;
-    return b.substring('phone:'.length);
-  }
-
   Future<void> _load({bool silent = false, bool manual = false}) async {
     if (_refreshing) return;
     final app = AppScope.of(context, listen: false);
@@ -152,78 +146,6 @@ class _WorldViewState extends State<WorldView> {
       if (mounted) setState(() => _pollError = _errText(e));
     } finally {
       _polling = false;
-    }
-  }
-
-  Future<void> _phoneAct(
-    String action,
-    Map<String, dynamic> params, {
-    required String busyKey,
-    required String successText,
-  }) async {
-    if (_busy != null) return;
-    final app = AppScope.of(context, listen: false);
-    setState(() => _busy = busyKey);
-    try {
-      final res = await app.repo.phoneRuntimeAct(
-        action,
-        params: params,
-        actor: 'human',
-      );
-      if (!mounted) return;
-      if (asBool(res['ok'])) {
-        await _load(silent: true);
-        if (!mounted) return;
-        final title = asStr(res['title']);
-        app.toast(
-          action == 'open_app' && title.isNotEmpty
-              ? '$successText · $title'
-              : successText,
-          kind: ToastKind.success,
-        );
-      } else {
-        app.toast(
-          '$successText失败：${asStr(res['error'], asStr(res['message'], '手机运行时未接受该操作'))}',
-          kind: ToastKind.error,
-        );
-      }
-    } catch (e) {
-      if (mounted) {
-        app.toast('$successText失败：${_errText(e)}', kind: ToastKind.error);
-      }
-    } finally {
-      if (mounted) setState(() => _busy = null);
-    }
-  }
-
-  Future<void> _worldAct(
-    String intent,
-    String target, {
-    required String busyKey,
-    required String label,
-    Map<String, dynamic>? params,
-  }) async {
-    if (_busy != null) return;
-    final app = AppScope.of(context, listen: false);
-    setState(() => _busy = busyKey);
-    try {
-      final res = await app.repo.worldAct(intent, target, params: params);
-      if (!mounted) return;
-      if (asBool(res['ok'])) {
-        final obs = asStr(res['observation']);
-        await _load(silent: true);
-        if (!mounted) return;
-        app.toast(obs.isNotEmpty ? obs : '$label完成', kind: ToastKind.success);
-      } else {
-        app.toast(
-          '$label失败：${asStr(res['error'], asStr(res['message'], '世界动作未执行'))}',
-          kind: ToastKind.error,
-        );
-      }
-    } catch (e) {
-      if (mounted) app.toast('$label失败：${_errText(e)}', kind: ToastKind.error);
-    } finally {
-      if (mounted) setState(() => _busy = null);
     }
   }
 
@@ -760,57 +682,6 @@ class _WorldViewState extends State<WorldView> {
           onPressed: _busy == null ? _refreshWeather : null,
           tooltip: 'POST /api/weather/refresh · 同步网络天气到环境层',
         ),
-        _SoftButton(
-          key: const Key('world_look_btn'),
-          label: '环顾四周',
-          icon: Icons.visibility_rounded,
-          accent: GColors.mint,
-          loading: _busy == 'world:look',
-          onPressed: _busy == null
-              ? () => _worldAct(
-                  'look',
-                  'room',
-                  busyKey: 'world:look',
-                  label: '环顾四周',
-                )
-              : null,
-          tooltip: 'POST /api/world/act · intent=look target=room（仅感知，不改变物件）',
-        ),
-        if (held)
-          _SoftButton(
-            key: const Key('world_put_phone'),
-            label: '放回书桌',
-            icon: Icons.smartphone_rounded,
-            accent: GColors.sky,
-            loading: _busy == 'world:put',
-            onPressed: _busy == null
-                ? () => _worldAct(
-                    'put',
-                    'phone',
-                    busyKey: 'world:put',
-                    label: '放回书桌',
-                    params: {'container': 'desk'},
-                  )
-                : null,
-            tooltip: 'POST /api/world/act · put phone → desk（手机熄屏；外部消息重新排队）',
-          )
-        else
-          _SoftButton(
-            key: const Key('world_take_phone'),
-            label: '拿起手机',
-            icon: Icons.back_hand_rounded,
-            accent: GColors.mint,
-            loading: _busy == 'world:take',
-            onPressed: _busy == null
-                ? () => _worldAct(
-                    'take',
-                    'phone',
-                    busyKey: 'world:take',
-                    label: '拿起手机',
-                  )
-                : null,
-            tooltip: 'POST /api/world/act · take phone（手机进入手持；待投递消息会送达）',
-          ),
       ],
     );
 
@@ -1097,7 +968,7 @@ class _WorldViewState extends State<WorldView> {
         children: [
           SectionHeader(
             '实时手机',
-            subtitle: 'Phone Runtime · /apps · /api/phone',
+            subtitle: '只读观察 · 手机仅由主 AI 自己的动作改变',
             icon: Icons.smartphone_rounded,
             accent: GColors.mint,
             trailing: _PulseDot(color: held ? GColors.mint : GColors.sky),
@@ -1116,6 +987,13 @@ class _WorldViewState extends State<WorldView> {
                 color: held ? GColors.mint : GColors.sky,
                 dense: true,
               ),
+              if (!held)
+                const PillBadge(
+                  '未拿手机 · 内容不会推送给 AI',
+                  icon: Icons.visibility_off_rounded,
+                  color: GColors.muted,
+                  dense: true,
+                ),
               _unreadBadge('qq', 'QQ'),
               _unreadBadge('bilibili', '哔哩哔哩'),
               _unreadBadge('browser', '浏览器'),
@@ -1133,56 +1011,19 @@ class _WorldViewState extends State<WorldView> {
             child: WorldPhoneFrame(
               key: const Key('world_phone_frame'),
               screen: screen,
-              busyAction: _frameBusy,
-              backKey: const Key('phone_back_btn'),
-              homeKey: const Key('phone_nav_home'),
-              onOpenApp: (id) {
-                if (_busy != null) return;
-                if (id != 'qq' && id != 'bilibili' && id != 'browser') return;
-                _phoneAct(
-                  'open_app',
-                  {'app': id},
-                  busyKey: 'phone:open_app:$id',
-                  successText: '已打开 ${phoneAppLabel(id)}',
-                );
-              },
-              onBack: () {
-                if (_busy != null) return;
-                _phoneAct(
-                  'back',
-                  const {},
-                  busyKey: 'phone:back',
-                  successText: '已返回上一级',
-                );
-              },
-              onHome: () {
-                if (_busy != null) return;
-                _phoneAct(
-                  'home',
-                  const {},
-                  busyKey: 'phone:home',
-                  successText: '已返回手机桌面',
-                );
-              },
             ),
           ),
           const SizedBox(height: 14),
           if (popups.isNotEmpty) ...[
-            for (final p in popups.take(4))
-              _PopupCard(
-                popup: p,
-                busy: _busy != null,
-                onDismiss: _dismissPopup,
-              ),
+            for (final p in popups.take(4)) _PopupCard(popup: p),
             const SizedBox(height: 4),
           ],
-          _buildDock(),
           const SizedBox(height: 16),
           Container(height: 1, color: Colors.white.withValues(alpha: 0.07)),
           const SizedBox(height: 14),
           const SectionHeader(
             '手机收件箱',
-            subtitle: '外部消息先落在手机上 · 最多展示 8 条',
+            subtitle: '人类观察视图（不属于主 AI 输入）· 最多展示 8 条',
             icon: Icons.inbox_rounded,
             accent: GColors.sky,
           ),
@@ -1216,7 +1057,7 @@ class _WorldViewState extends State<WorldView> {
             const EmptyStateView(
               icon: Icons.mark_email_unread_rounded,
               title: '收件箱为空',
-              hint: '外部消息先落在手机上；AI 拿起手机（take phone / phone_look）后才会看到内容并回复。',
+              hint: '外部消息先落在手机上；主 AI 自己拿起手机（take phone / phone_look）后才会看到内容并回复。',
               accent: GColors.sky,
             )
           else
@@ -1261,98 +1102,6 @@ class _WorldViewState extends State<WorldView> {
       icon: phoneAppIcon(id),
       color: color,
       dense: true,
-    );
-  }
-
-  Widget _buildDock() {
-    final enabled = _busy == null;
-    return Center(
-      child: ConstrainedBox(
-        constraints: const BoxConstraints(maxWidth: 380),
-        child: Row(
-          children: [
-            Expanded(
-              child: _DockButton(
-                key: const Key('phone_home'),
-                icon: Icons.home_rounded,
-                label: '桌面',
-                color: GColors.mint,
-                loading: _busy == 'phone:home',
-                onTap: enabled
-                    ? () => _phoneAct(
-                        'home',
-                        const {},
-                        busyKey: 'phone:home',
-                        successText: '已返回手机桌面',
-                      )
-                    : null,
-              ),
-            ),
-            Expanded(
-              child: _DockButton(
-                key: const Key('phone_open_qq'),
-                icon: Icons.forum_rounded,
-                label: 'QQ',
-                color: GColors.sky,
-                loading: _busy == 'phone:open_app:qq',
-                onTap: enabled
-                    ? () => _phoneAct(
-                        'open_app',
-                        {'app': 'qq'},
-                        busyKey: 'phone:open_app:qq',
-                        successText: '已打开 QQ',
-                      )
-                    : null,
-              ),
-            ),
-            Expanded(
-              child: _DockButton(
-                key: const Key('phone_open_bilibili'),
-                icon: Icons.live_tv_rounded,
-                label: '哔哩哔哩',
-                color: GColors.pink,
-                loading: _busy == 'phone:open_app:bilibili',
-                onTap: enabled
-                    ? () => _phoneAct(
-                        'open_app',
-                        {'app': 'bilibili'},
-                        busyKey: 'phone:open_app:bilibili',
-                        successText: '已打开哔哩哔哩',
-                      )
-                    : null,
-              ),
-            ),
-            Expanded(
-              child: _DockButton(
-                key: const Key('phone_open_browser'),
-                icon: Icons.public_rounded,
-                label: '浏览器',
-                color: GColors.cyan,
-                loading: _busy == 'phone:open_app:browser',
-                onTap: enabled
-                    ? () => _phoneAct(
-                        'open_app',
-                        {'app': 'browser'},
-                        busyKey: 'phone:open_app:browser',
-                        successText: '已打开手机浏览器',
-                      )
-                    : null,
-              ),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-
-  Future<void> _dismissPopup(Map<String, dynamic> popup) async {
-    final id = asStr(popup['id']);
-    if (id.isEmpty) return;
-    await _phoneAct(
-      'popup_dismiss',
-      {'id': id},
-      busyKey: 'phone:popup:$id',
-      successText: '已忽略弹窗',
     );
   }
 
@@ -1739,7 +1488,7 @@ class _WorldViewState extends State<WorldView> {
             const EmptyStateView(
               icon: Icons.visibility_off_rounded,
               title: '暂无观察记录',
-              hint: '环顾四周或执行世界动作后，观察会记录在这里。',
+              hint: '主 AI 自己执行世界动作或维护层动作后，观察会记录在这里。',
               accent: GColors.cyan,
             )
           else
@@ -2103,103 +1852,6 @@ class _SoftButtonState extends State<_SoftButton> {
   }
 }
 
-class _DockButton extends StatefulWidget {
-  final IconData icon;
-  final String label;
-  final Color color;
-  final bool loading;
-  final VoidCallback? onTap;
-
-  const _DockButton({
-    super.key,
-    required this.icon,
-    required this.label,
-    required this.color,
-    this.loading = false,
-    this.onTap,
-  });
-
-  @override
-  State<_DockButton> createState() => _DockButtonState();
-}
-
-class _DockButtonState extends State<_DockButton> {
-  bool _hover = false;
-
-  @override
-  Widget build(BuildContext context) {
-    final enabled = widget.onTap != null && !widget.loading;
-    return MouseRegion(
-      cursor: enabled ? SystemMouseCursors.click : SystemMouseCursors.basic,
-      onEnter: (_) => setState(() => _hover = true),
-      onExit: (_) => setState(() => _hover = false),
-      child: GestureDetector(
-        behavior: HitTestBehavior.opaque,
-        onTap: enabled ? widget.onTap : null,
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            AnimatedContainer(
-              duration: const Duration(milliseconds: 180),
-              width: 46,
-              height: 46,
-              decoration: BoxDecoration(
-                shape: BoxShape.circle,
-                color: widget.color.withValues(
-                  alpha: enabled ? (_hover ? 0.26 : 0.14) : 0.05,
-                ),
-                border: Border.all(
-                  color: widget.color.withValues(
-                    alpha: enabled ? (_hover ? 0.85 : 0.42) : 0.14,
-                  ),
-                ),
-                boxShadow: enabled && _hover
-                    ? [
-                        BoxShadow(
-                          color: widget.color.withValues(alpha: 0.36),
-                          blurRadius: 16,
-                          offset: const Offset(0, 4),
-                        ),
-                      ]
-                    : null,
-              ),
-              child: widget.loading
-                  ? Center(
-                      child: SizedBox(
-                        width: 16,
-                        height: 16,
-                        child: CircularProgressIndicator(
-                          strokeWidth: 2,
-                          color: widget.color,
-                        ),
-                      ),
-                    )
-                  : Icon(
-                      widget.icon,
-                      size: 20,
-                      color: enabled ? widget.color : GColors.muted,
-                    ),
-            ),
-            const SizedBox(height: 6),
-            Text(
-              widget.label,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: TextStyle(
-                fontSize: 10.8,
-                fontWeight: FontWeight.w600,
-                color: enabled
-                    ? (_hover ? GColors.text : GColors.textSoft)
-                    : GColors.muted,
-              ),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-}
-
 class _MiniStat extends StatelessWidget {
   final IconData icon;
   final String label;
@@ -2403,20 +2055,13 @@ class _BodyChip extends StatelessWidget {
 
 class _PopupCard extends StatelessWidget {
   final Map<String, dynamic> popup;
-  final bool busy;
-  final void Function(Map<String, dynamic>) onDismiss;
 
-  const _PopupCard({
-    required this.popup,
-    required this.busy,
-    required this.onDismiss,
-  });
+  const _PopupCard({required this.popup});
 
   @override
   Widget build(BuildContext context) {
     final appId = asStr(popup['app'], 'qq');
     final color = phoneAppColor(appId);
-    final id = asStr(popup['id']);
     final count = asInt(popup['count'], 1);
     final type = asStr(popup['type']);
     final typeLabel = switch (type) {
@@ -2496,20 +2141,6 @@ class _PopupCard extends StatelessWidget {
                   style: const TextStyle(fontSize: 10, color: GColors.muted),
                 ),
               ],
-            ),
-          ),
-          Tooltip(
-            message: '忽略该弹窗（popup_dismiss）',
-            child: IconButton(
-              key: id.isEmpty ? null : Key('phone_popup_dismiss_$id'),
-              padding: EdgeInsets.zero,
-              constraints: const BoxConstraints.tightFor(width: 28, height: 28),
-              onPressed: busy || id.isEmpty ? null : () => onDismiss(popup),
-              icon: Icon(
-                Icons.close_rounded,
-                size: 15,
-                color: GColors.muted.withValues(alpha: 0.85),
-              ),
             ),
           ),
         ],
