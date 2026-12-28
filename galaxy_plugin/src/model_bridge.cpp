@@ -126,7 +126,8 @@ ModelBridge::ModelBridge(Database& db) : db_(db) {}
 const std::vector<std::string>& ModelBridge::agent_names() {
     static const std::vector<std::string> names = {
         "manager", "context_curator", "kb_ingestion", "l4_curator", "mind_curator",
-        "reviewer_evidence", "reviewer_logic", "reviewer_safety", "executor_archivist", "planner"};
+        "world_narrator", "reviewer_evidence", "reviewer_logic", "reviewer_safety",
+        "executor_archivist", "planner"};
     return names;
 }
 

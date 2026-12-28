@@ -719,6 +719,229 @@ json sleep_view(Database& db) {
                 {"brief", brief}, {"last", last_out}};
 }
 
+
+// ---------------------------------------------------------------------------
+// World narrative (AI-authored simulated environment) + references
+// ---------------------------------------------------------------------------
+std::string make_ref_id() {
+    static unsigned long long seq = 0;
+    ++seq;
+    long long ms = std::chrono::duration_cast<std::chrono::milliseconds>(
+                       std::chrono::system_clock::now().time_since_epoch())
+                       .count();
+    return "ref_" + std::to_string(ms) + "_" + std::to_string(seq);
+}
+
+// Stable signature of the simulated world facts a narrative is based on. Any
+// change invalidates a stored narrative (surroundings then falls back to a
+// template until the next maintenance step regenerates it), so the main AI can
+// never read a narration that contradicts the program state.
+std::string world_state_sig(Database& db, const Config& cfg) {
+    auto row = db.one("SELECT scene,location,body_json FROM env_agent WHERE id=1");
+    std::string scene = row ? jstr(*row, "scene", "home") : "home";
+    std::string loc = row ? jstr(*row, "location", "room") : "room";
+    json body = load_body(db);
+    body.erase("updated_at");
+    json ph = phone_object(db);
+    json pst = ph.value("state", json::object());
+    if (pst.is_object()) pst.erase("updated_at");
+    json ci = envtime::clock_info(db, cfg);
+    std::string hour_bucket = jstr(ci, "now", "");
+    if (hour_bucket.size() > 13) hour_bucket = hour_bucket.substr(0, 13);
+    json w = envtime::weather_info(db, cfg, false);
+    std::string weather_sig = jbool(w, "synced", false)
+                                  ? (jstr(w, "city", "") + "|" + jstr(w, "condition", "") + "|" + jstr(w, "updated_at", ""))
+                                  : std::string("unsynced");
+    json props = json::array();
+    for (const auto& r : db.query("SELECT id,name,location FROM env_props ORDER BY id", json::array())) {
+        props.push_back({{"id", jstr(r, "id", "")}, {"name", jstr(r, "name", "")}, {"location", jstr(r, "location", "")}});
+    }
+    std::string raw = "v1|" + scene + "|" + loc + "|" + jdump(body) + "|" + jstr(ph, "location", "desk") + "|" +
+                      jdump(pst) + "|" + hour_bucket + "|" + weather_sig + "|" + jdump(props);
+    return "sig_" + sha256_hex(raw).substr(0, 24);
+}
+
+// Deterministic fallback narration (model unassigned/failed): rich enough to be
+// readable, derived ONLY from safe program facts (never phone message bodies).
+std::string fallback_world_narrative(const json& env, bool phone_held_unused) {
+    (void)phone_held_unused;
+    json pos = env.value("position", json::object());
+    json t = env.value("time", json::object());
+    json w = env.value("weather", json::object());
+    json sleep = env.value("sleep", json::object());
+    json dyn = env.value("dynamic", json::object());
+    json body = dyn.value("body", json::object());
+    json ph = env.value("phone", json::object());
+    bool phone_held = jbool(ph, "held", false);
+    std::string place = jstr(pos, "scene", "home") == "home"
+                            ? jstr(pos, "place", "房间")
+                            : (jstr(pos, "scene_name", "家") + "的" + jstr(pos, "place", "房间"));
+    std::string period = jstr(t, "period", "");
+    std::string now = jstr(t, "now", "");
+    std::ostringstream os;
+    os << "你此刻在" << place;
+    if (!period.empty()) os << "，正值" << period;
+    if (now.size() >= 16) os << "（" << now.substr(11, 5) << "）";
+    os << "。";
+    if (jbool(w, "synced", false)) {
+        std::string wd = jstr(w, "description", "");
+        if (wd.empty()) wd = jstr(w, "city", "") + " " + jstr(w, "condition", "");
+        if (!trim(wd).empty()) os << "窗外" << trim(wd) << "。";
+    }
+    if (jbool(body, "asleep", false)) {
+        os << "你正睡着，屋里很安静。";
+    } else if (jbool(body, "in_bed", false)) {
+        os << "你躺在床上还醒着，被褥裹在身上。";
+    } else {
+        std::string hold = (body.contains("holding") && body["holding"].is_string() && !jstr(body, "holding", "").empty())
+                               ? jstr(body, "holding", "")
+                               : std::string();
+        os << "你" << (jbool(body, "shoes_on", false) ? "穿着鞋" : "没穿鞋");
+        if (!hold.empty()) os << "，手里拿着" << hold;
+        os << "，";
+        if (jbool(body, "door_open", false)) os << "门开着，屋里的空气和外面连在一起。";
+        else os << "门关着，屋里自成一片安静的空间。";
+    }
+    if (phone_held) os << "手机正拿在手上，屏幕亮着。";
+    else os << "手机放在" << (jstr(ph, "location", "desk") == "desk" ? "书桌上" : "一旁") << "，没有拿在手里。";
+    json nearby = dyn.value("nearby", json::array());
+    if (nearby.is_array() && !nearby.empty()) {
+        os << "视线里能注意到";
+        int n = 0;
+        for (const auto& p : nearby) {
+            if (!p.is_object() || n >= 5) continue;
+            if (n) os << "、";
+            os << jstr(p, "name", jstr(p, "id", "?"));
+            ++n;
+        }
+        os << "等物件。";
+    }
+    return os.str();
+}
+
+std::string normalize_narrative_text(std::string t) {
+    t = trim(t);
+    if (t.size() >= 2 && ((t.front() == '"' && t.back() == '"') || (t.front() == '\'' && t.back() == '\''))) {
+        t = t.substr(1, t.size() - 2);
+    }
+    std::string out;
+    bool prev_space = false;
+    for (unsigned char c : t) {
+        if (c == '\n' || c == '\r' || c == '\t' || c == ' ') {
+            if (!prev_space && !out.empty()) out.push_back(' ');
+            prev_space = true;
+        } else {
+            out.push_back(static_cast<char>(c));
+            prev_space = false;
+        }
+    }
+    out = trim(out);
+    return utf8_truncate(out, 600);
+}
+
+std::string narrator_system_prompt() {
+    return std::string(
+        "你是 Galaxy 维护层的「世界叙述 agent」（world_narrator）。你的唯一天职：把程序给出的当前世界事实与本轮动作，"
+        "写成一段连续、具体、有画面感的中文环境描写，作为主 AI 的“周围世界”感知（模拟环境由你描绘）。\n"
+        "硬约束：\n"
+        "1. 只依据给定事实（位置/时间/天气/睡眠/身体/手机持有/附近物件/工具结果）描写；不得虚构未给出的物品、人物、数字、消息内容、网页内容或动作成功。\n"
+        "2. 手机/网页/QQ/B站等外部信息正文由系统的“引用块”另行插入；你绝不能复述消息正文、搜索结果、网页/视频文字或聊天原文，只可描写“手机在手上/在桌上、屏幕亮着/应用停在…”这类状态与氛围。\n"
+        "3. 保持连续：承接「上一轮世界叙事」，只写上一刻到此刻的变化与当前状态；不要逐项罗列参数，不要写成状态表或日程表。\n"
+        "4. 动作被拦截/失败/未变化时如实描写“没有变化/没做成”，不得写成已经发生。\n"
+        "5. 你不对用户说话、不替主 AI 做决定、不给动作指令；不要出现“系统/维护层/作为AI/根据数据”等元话语。\n"
+        "6. 用第二人称“你”或客观场景描写均可；语气自然、克制、有细节。\n"
+        "输出：只输出 JSON {\"narrative\": \"…\"}，narrative 约 80–220 个中文字符（最多 400 字），一段话，不要标题/列表。\n");
+}
+
+std::string narrator_user_prompt(const std::string& prev, const std::string& facts) {
+    std::ostringstream os;
+    os << "【上一轮世界叙事】\n" << (trim(prev).empty() ? "（无，这是第一次生成；请直接描写当前状态）" : utf8_truncate(trim(prev), 500)) << "\n\n";
+    os << "【当前程序事实（必须遵守，不得虚构/更改）】\n" << facts << "\n\n";
+    os << "请据此写出此刻的「周围世界概况」，承接上一轮、体现变化，不复述外部信息正文。只输出 JSON {\"narrative\": \"…\"}。\n";
+    return os.str();
+}
+
+// Extract a structured reference from a Phone Runtime /act response (browser /
+// Bilibili / QQ / other phone actions). The reference is quoted into the main
+// AI's environment total; phone gating is enforced when rendering.
+json phone_action_reference(const std::string& action, const json& resp, const std::string& thread_id) {
+    if (action == "home" || action == "open_app" || action == "back" || action == "popup_dismiss" ||
+        action == "qq.send_message") {
+        return json(nullptr);
+    }
+    std::string kind = "phone";
+    if (action.rfind("browser.", 0) == 0) kind = "web";
+    else if (action.rfind("bili.", 0) == 0) kind = "bili";
+    else if (action.rfind("qq.", 0) == 0) kind = "qq";
+    json ref = {{"id", make_ref_id()}, {"gate", "phone"}, {"source", "tool"}, {"kind", kind},
+                {"tool", action}, {"at", now_iso()}, {"thread_id", thread_id}};
+    std::string title = trim(jstr(resp, "screen_title", jstr(resp, "title", "")));
+    if (title.empty()) {
+        std::string q = trim(jstr(resp, "query", jstr(resp, "keyword", "")));
+        if (!q.empty() && action.rfind("browser.search", 0) == 0) title = "搜索：" + q;
+        else if (!q.empty() && action.rfind("bili.", 0) == 0) title = "关键词：" + q;
+        else title = action;
+    }
+    ref["title"] = utf8_truncate(title, 60);
+    json lines = json::array();
+    auto add_line = [&](const std::string& raw, int cap) {
+        std::string x = trim(raw);
+        if (x.empty() || lines.size() >= 6) return;
+        lines.push_back(utf8_truncate(x, cap));
+    };
+    for (const char* key : {"lines", "screen_lines"}) {
+        if (resp.contains(key) && resp[key].is_array()) {
+            for (const auto& x : resp[key]) if (x.is_string()) add_line(x.get<std::string>(), 120);
+        }
+    }
+    json results = json::array();
+    for (const char* key : {"results", "items"}) {
+        if (!resp.contains(key) || !resp[key].is_array()) continue;
+        for (const auto& it : resp[key]) {
+            if (results.size() >= 5) break;
+            std::string t;
+            if (it.is_string()) t = trim(it.get<std::string>());
+            else if (it.is_object()) {
+                t = trim(jstr(it, "title", jstr(it, "name", "")));
+                std::string u = trim(jstr(it, "url", ""));
+                if (!u.empty() && t.find(u) == std::string::npos) t += " — " + u;
+                if (t.empty()) t = trim(jstr(it, "text", ""));
+            }
+            if (!t.empty()) results.push_back(utf8_truncate(t, 140));
+        }
+        if (!results.empty()) break;
+    }
+    if (!lines.empty()) ref["lines"] = lines;
+    if (!results.empty()) ref["results"] = results;
+    if (lines.empty() && results.empty()) {
+        std::string obs = trim(jstr(resp, "observation", ""));
+        if (!obs.empty()) ref["excerpt"] = utf8_truncate(obs, 220);
+        else {
+            std::string msg = trim(jstr(resp, "message", ""));
+            if (!msg.empty()) ref["excerpt"] = utf8_truncate(msg, 220);
+        }
+    }
+    if (!ref.contains("lines") && !ref.contains("results") && !ref.contains("excerpt")) return json(nullptr);
+    return ref;
+}
+
+void world_ref_add(Database& db, const json& ref, int cap = 10) {
+    if (!ref.is_object()) return;
+    json refs = json::array();
+    if (auto rv = envtime::kv_get(db, "world_refs"); rv && rv->is_array()) refs = *rv;
+    // Drop an older ref of the same tool + title to avoid repetition (keep newest).
+    std::string tool = jstr(ref, "tool", "");
+    std::string title = jstr(ref, "title", "");
+    json kept = json::array();
+    for (const auto& r : refs) {
+        if (r.is_object() && jstr(r, "tool", "") == tool && jstr(r, "title", "") == title) continue;
+        kept.push_back(r);
+    }
+    kept.push_back(ref);
+    while (static_cast<int>(kept.size()) > cap) kept.erase(kept.begin());
+    envtime::kv_set(db, "world_refs", kept);
+}
+
 }  // namespace
 
 // ---------------------------------------------------------------------------
@@ -801,18 +1024,27 @@ json PersonHub::surroundings_locked(bool allow_weather_sync) {
         // the AI-facing surroundings/prompt (nor the environment used to build it).
         // Human oversight can still read /api/events and /api/actions.
         if (!phone_held) {
+            auto is_phone_tool = [](const std::string& tn) {
+                return tn == "take_phone" || tn == "use_phone" || tn == "put_phone" ||
+                       tn == "send_message" || tn == "open_app" || tn == "phone_action" ||
+                       tn.rfind("phone", 0) == 0 || tn.rfind("browser.", 0) == 0 ||
+                       tn.rfind("bili.", 0) == 0 || tn.rfind("qq.", 0) == 0;
+            };
             std::string intent = jstr(p, "intent", "");
             std::string target = jstr(p, "target", "");
             std::string doing = jstr(p, "doing", "");
+            std::string tool_name = jstr(p, "tool", "");
             bool phone_related = target == "phone" || intent.rfind("phone", 0) == 0 ||
-                                 intent == "take_phone" || intent == "use_phone" || intent == "put_phone" ||
-                                 doing.find("手机") != std::string::npos || summary.find("手机") != std::string::npos;
+                                 is_phone_tool(intent) || is_phone_tool(tool_name) ||
+                                 doing.find("手机") != std::string::npos || summary.find("手机") != std::string::npos ||
+                                 summary.find("浏览器") != std::string::npos || summary.find("B站") != std::string::npos ||
+                                 summary.find("bilibili") != std::string::npos || summary.find("网页") != std::string::npos;
             if (!phone_related && p.contains("tools") && p["tools"].is_array()) {
                 for (const auto& t : p["tools"]) {
                     if (!t.is_object()) continue;
                     std::string tn = jstr(t, "tool", jstr(t, "name", ""));
-                    if (tn == "take_phone" || tn == "use_phone" || tn == "put_phone" ||
-                        tn == "send_message" || tn.rfind("phone", 0) == 0) {
+                    std::string pa = jstr(t, "phone_tool", jstr(t, "action", ""));
+                    if (is_phone_tool(tn) || is_phone_tool(pa)) {
                         phone_related = true;
                         break;
                     }
@@ -877,6 +1109,81 @@ json PersonHub::surroundings_locked(bool allow_weather_sync) {
         << "，门=" << (jbool(body, "door_open", false) ? "开着" : "关着");
     if (jbool(body, "asleep", false)) sum << "，正在睡觉";
     else if (jbool(body, "in_bed", false)) sum << "，在床上醒着";
+    // ---- world narrative (AI-authored simulation) + references ----
+    {
+        std::string cur_sig = world_state_sig(db_, cfg_);
+        std::string fb = fallback_world_narrative(out, phone_held);
+        json wn = json::object();
+        if (auto pv = envtime::kv_get(db_, "world_narrative"); pv && pv->is_object()) {
+            json stored = *pv;
+            std::string stext = jstr(stored, "text", "");
+            if (!stext.empty() && jstr(stored, "sig", "") == cur_sig) {
+                wn = stored;
+                wn["stale"] = false;
+            } else {
+                wn = {{"text", fb}, {"mode", "template"}, {"stale", !stext.empty()}, {"sig", cur_sig},
+                      {"at", now_iso()}, {"model", ""}, {"held", phone_held}, {"location", location}};
+            }
+        } else {
+            wn = {{"text", fb}, {"mode", "template"}, {"stale", false}, {"sig", cur_sig},
+                  {"at", now_iso()}, {"model", ""}, {"held", phone_held}, {"location", location}};
+        }
+        out["world_narrative"] = wn;
+
+        // References = program facts + held-only phone messages + stored tool refs.
+        json refs = json::array();
+        refs.push_back({{"source", "program"}, {"kind", "time"}, {"label", "时间"},
+                        {"text", jstr(time_info, "brief", jstr(time_info, "now", ""))}});
+        {
+            std::string wd;
+            if (jbool(weather, "synced", false)) {
+                wd = trim(jstr(weather, "description", ""));
+                if (wd.empty()) wd = trim(jstr(weather, "city", "") + " " + jstr(weather, "condition", ""));
+                if (wd.empty()) wd = "已同步";
+            } else if (!jbool(weather, "enabled", true)) {
+                wd = "天气同步已关闭";
+            } else {
+                wd = "天气尚未同步";
+            }
+            refs.push_back({{"source", "program"}, {"kind", "weather"}, {"label", "天气"}, {"text", wd}});
+        }
+        std::string ploc = jstr(phone_view, "location", "desk");
+        std::string ploc_text = ploc == "desk" ? "书桌上" : (ploc == "held" ? "手上" : ploc);
+        if (phone_held) {
+            refs.push_back({{"source", "program"}, {"kind", "phone_gate"}, {"label", "手机"},
+                            {"text", "在手上（屏幕：" + jstr(phone_view, "screen_text", "") + "；未读=" +
+                                         std::to_string(jint(phone_view, "unread", 0)) + "；待回复=" +
+                                         std::to_string(jint(phone_view, "unanswered", 0)) + "）"}});
+            json ps = phone_summary_locked("", "", 8, true);
+            json msgs = ps.value("messages", json::array());
+            int added = 0;
+            for (const auto& m : msgs) {
+                if (!m.is_object() || added >= 6) continue;
+                refs.push_back({{"source", "phone_inbox"}, {"kind", "message"}, {"gate", "phone"},
+                                {"id", "ref_msg_" + jstr(m, "id", "")}, {"message_id", jstr(m, "id", "")},
+                                {"platform", jstr(m, "platform", "")},
+                                {"sender", jstr(m, "sender", jstr(m, "user_id", ""))},
+                                {"status", jstr(m, "status", "pending")},
+                                {"content", utf8_truncate(jstr(m, "content", ""), 180)},
+                                {"at", jstr(m, "received_at", "")}});
+                ++added;
+            }
+        } else {
+            refs.push_back({{"source", "program"}, {"kind", "phone_gate"}, {"label", "手机"},
+                            {"text", "不在手上（在" + ploc_text + "；未拿手机时看不到屏幕/消息内容与数量）"}});
+        }
+        if (auto rv = envtime::kv_get(db_, "world_refs"); rv && rv->is_array()) {
+            std::vector<json> kept;
+            for (const auto& r : *rv) {
+                if (!r.is_object()) continue;
+                if (jstr(r, "gate", "") == "phone" && !phone_held) continue;
+                kept.push_back(r);
+            }
+            int start = static_cast<int>(kept.size()) > 4 ? static_cast<int>(kept.size()) - 4 : 0;
+            for (int i = start; i < static_cast<int>(kept.size()); ++i) refs.push_back(kept[i]);
+        }
+        out["references"] = refs;
+    }
     out["summary"] = sum.str();
     return out;
 }
@@ -1883,6 +2190,11 @@ json PersonHub::maintenance_execute_locked(const std::string& doing_raw, const s
         world_update = scene_description;
         json env_now = surroundings_locked(false);
         if (roleplay) restore_env_snapshot(rp_snapshot);  // viewing env may materialize anchors
+        if (!roleplay) {
+            // Blocked step still refreshes the world narrative (it must say nothing changed).
+            refresh_world_narrative_locked(thread_id, doing, thought, json::array(), true, false, event_ids);
+            env_now = surroundings_locked(false);
+        }
         EventInput me;
         me.topic = "maintenance_result";
         me.producer = "maintenance";
@@ -2463,6 +2775,12 @@ json PersonHub::maintenance_execute_locked(const std::string& doing_raw, const s
                                               : (phone_code + (err.empty() ? "" : ": " + err));
                 }
                 json eff = phone_action_effects(action, resp, ok);
+                if (ok) {
+                    // Tool-fetched external information → reference snapshot (gated on
+                    // phone held at render time); gets inserted into the environment total.
+                    json ref = phone_action_reference(action, resp, thread_id);
+                    if (ref.is_object()) world_ref_add(db_, ref);
+                }
                 add_maint_result("phone_action", action, t.params, ok, eff, obs, perr);
             }
         } else {
@@ -2538,6 +2856,12 @@ json PersonHub::maintenance_execute_locked(const std::string& doing_raw, const s
     }
     json env_now = surroundings_locked(roleplay ? false : true);
     if (roleplay) restore_env_snapshot(rp_snapshot);  // env reads materialize anchors/clock; keep DB pristine
+    if (!roleplay) {
+        // World narrator: AI-authored surroundings narrative based on program facts
+        // + this step's action/tool outcomes; tool references are already captured.
+        refresh_world_narrative_locked(thread_id, doing, thought, trace, false, unhandled, event_ids);
+        env_now = surroundings_locked(false);
+    }
     scene_description = env_now.value("summary", "");
     EventInput me;
     me.topic = "maintenance_result";
@@ -2569,6 +2893,140 @@ json PersonHub::maintenance_execute_locked(const std::string& doing_raw, const s
         maintenance_out["sleep"] = sleep_info;
     }
     return maintenance_out;
+}
+
+// World narrator: produce the rich current-surroundings narrative that becomes
+// the primary "simulated world" block in the environment total sent to the main
+// AI. The narrator only sees safe program facts + previous narrative + tool
+// names/outcomes (never phone message bodies / search result text), so it can't
+// leak or fake external content; exact external facts are quoted separately from
+// tool references by surroundings_locked(). Model unassigned/failed → template.
+json PersonHub::refresh_world_narrative_locked(const std::string& thread_id, const std::string& doing,
+                                               const std::string& thought, const json& trace,
+                                               bool blocked, bool unhandled,
+                                               std::vector<std::string>& event_ids) {
+    (void)thought;
+    json env = surroundings_locked(false);
+    json pos = env.value("position", json::object());
+    json t = env.value("time", json::object());
+    json w = env.value("weather", json::object());
+    json sleep = env.value("sleep", json::object());
+    json dyn = env.value("dynamic", json::object());
+    json body = dyn.value("body", json::object());
+    json ph = env.value("phone", json::object());
+    bool phone_held = jbool(ph, "held", false);
+    std::string prev;
+    if (auto pv = envtime::kv_get(db_, "world_narrative"); pv && pv->is_object()) {
+        prev = jstr(*pv, "text", "");
+    }
+
+    std::ostringstream fx;
+    fx << "位置：" << jstr(pos, "scene_name", "家") << "·" << jstr(pos, "place", "房间") << "；";
+    fx << "时间：" << jstr(t, "brief", jstr(t, "now", "")) << "；";
+    if (jbool(w, "synced", false)) {
+        std::string wd = trim(jstr(w, "description", ""));
+        if (wd.empty()) wd = trim(jstr(w, "city", "") + " " + jstr(w, "condition", ""));
+        fx << "天气：" << wd << "；";
+    } else {
+        fx << "天气：" << (jbool(w, "enabled", true) ? "尚未同步" : "同步已关闭") << "；";
+    }
+    fx << "睡眠：" << jstr(sleep, "brief", "还没睡过");
+    if (jbool(sleep, "asleep", false)) fx << "（正在睡）";
+    else if (jbool(sleep, "in_bed", false)) fx << "（在床上醒着）";
+    fx << "；身体：鞋" << (jbool(body, "shoes_on", false) ? "穿着" : "没穿")
+       << "，脸" << (jbool(body, "face_washed", false) ? "洗过" : "没洗")
+       << "，牙" << (jbool(body, "teeth_brushed", false) ? "刷过" : "没刷")
+       << "，门" << (jbool(body, "door_open", false) ? "开着" : "关着")
+       << "，床" << (jbool(body, "in_bed", false) ? "在床上" : "不在床上");
+    std::string hold = (body.contains("holding") && body["holding"].is_string() && !jstr(body, "holding", "").empty())
+                           ? jstr(body, "holding", "")
+                           : std::string();
+    fx << "，手里=" << (hold.empty() ? "空" : hold) << "；";
+    if (phone_held) {
+        fx << "手机：在手上（有 " << jint(ph, "unread", 0) << " 条待处理消息；具体内容由引用块另行提供，不要复述）"
+           << "；";
+    } else {
+        std::string ploc = jstr(ph, "location", "desk");
+        fx << "手机：不在手上（在" << (ploc == "desk" ? "书桌" : "一旁") << "，未拿手机时内容不可见）" << "；";
+    }
+    json nearby = dyn.value("nearby", json::array());
+    if (nearby.is_array() && !nearby.empty()) {
+        fx << "附近物件：";
+        int n = 0;
+        for (const auto& p : nearby) {
+            if (!p.is_object() || n >= 10) continue;
+            if (n) fx << "、";
+            fx << jstr(p, "name", jstr(p, "id", "?"));
+            ++n;
+        }
+        fx << "；";
+    }
+    fx << "本轮 doing=「" << utf8_truncate(doing, 120) << "」；";
+    if (blocked) {
+        fx << "动作被连续性/前置校验拦截，世界没有变化；";
+    } else if (unhandled) {
+        fx << "维护层未匹配到可执行动作，世界没有变化；";
+    } else if (trace.is_array() && !trace.empty()) {
+        fx << "工具结果：";
+        int n = 0;
+        for (const auto& tr : trace) {
+            if (!tr.is_object() || n >= 6) continue;
+            if (n) fx << "、";
+            fx << jstr(tr, "tool", "?") << (jbool(tr, "ok", false) ? " 成功" : " 失败");
+            ++n;
+        }
+        fx << "；";
+    }
+    std::string facts = fx.str();
+
+    std::string text, mode = "template", model, err;
+    bool fallback = true;
+    if (models_.agent_llm_enabled("world_narrator")) {
+        std::string perr;
+        auto raw = models_.call_agent("world_narrator", narrator_system_prompt(),
+                                      narrator_user_prompt(prev, facts), 420, &perr, 20.0);
+        std::string cand;
+        if (raw && !trim(*raw).empty()) {
+            std::string rtxt = *raw;
+            json pj = parse_llm_json(rtxt);
+            if (pj.is_object() && pj.contains("narrative") && pj["narrative"].is_string()) {
+                cand = pj["narrative"].get<std::string>();
+            } else if (rtxt.find("```") == std::string::npos && rtxt.find('{') == std::string::npos &&
+                       rtxt.find('[') == std::string::npos) {
+                cand = rtxt;  // tolerate plain prose
+            }
+            cand = normalize_narrative_text(cand);
+            if (cand.size() >= 24) {
+                text = cand;
+                mode = "llm";
+                model = models_.agent_model_label("world_narrator");
+                fallback = false;
+            } else {
+                err = perr.empty() ? "narrator output invalid/too short" : perr;
+            }
+        } else {
+            err = perr.empty() ? "narrator model call failed" : perr;
+        }
+    }
+    if (fallback) text = fallback_world_narrative(env, phone_held);
+
+    json wn = {{"text", text}, {"mode", mode}, {"model", model}, {"fallback", fallback},
+               {"at", now_iso()}, {"thread_id", thread_id}, {"doing", doing},
+               {"held", phone_held}, {"scene", jstr(pos, "scene", "home")},
+               {"location", jstr(pos, "location", "room")}, {"sig", world_state_sig(db_, cfg_)}};
+    if (!err.empty()) wn["error"] = utf8_truncate(err, 140);
+    envtime::kv_set(db_, "world_narrative", wn);
+    EventInput ev;
+    ev.topic = "world_narrated";
+    ev.producer = "maintenance";
+    ev.thread_id = thread_id;
+    ev.payload = {{"text", text}, {"mode", mode}, {"model", model}, {"fallback", fallback},
+                  {"doing", utf8_truncate(doing, 120)}, {"held", phone_held}, {"blocked", blocked},
+                  {"unhandled", unhandled}};
+    if (!err.empty()) ev.payload["error"] = utf8_truncate(err, 140);
+    json evj = events_.append(ev);
+    event_ids.push_back(evj["id"]);
+    return wn;
 }
 
 // Direct maintenance tool call for UI / tests / human debugging. This is the

@@ -93,7 +93,7 @@ AgentRuntime::AgentRuntime(Database& db, const Config& cfg, MemoryKb& kb, Contex
 const std::vector<std::string>& AgentRuntime::known_agents() {
     static const std::vector<std::string> agents = {
         "manager", "context_curator", "kb_ingestion", "l4_curator", "mind_curator",
-        "reviewer_logic", "reviewer_evidence", "reviewer_safety", "executor_archivist"};
+        "world_narrator", "reviewer_logic", "reviewer_evidence", "reviewer_safety", "executor_archivist"};
     return agents;
 }
 
@@ -1109,6 +1109,7 @@ json AgentRuntime::agents_status() {
         {"kb_ingestion", {{"role", "知识库归纳：search_similar/upsert/merge/关系抽取/embed；处理日切快照与请求"}, {"permissions", json::array({"kb.search", "kb.upsert", "kb.merge", "kb.link_relation", "kb.embed", "board.request", "board.need", "experience.read", "experience.write"})}}},
         {"l4_curator", {{"role", "L4 核心整理（P3 启用）：从 KB/日切提炼 L4 候选，不能直接写核心，须走审批链"}, {"permissions", json::array({"l4.propose", "board.request", "experience.read", "experience.write"})}}},
         {"mind_curator", {{"role", "心智/情绪/视界（P4 启用）：状态、小时复核、酒精/睡眠影响、视界模糊申请"}, {"permissions", json::array({"mind.write", "hourly.review", "vision.request", "board.request", "board.need", "experience.read", "experience.write"})}}},
+        {"world_narrator", {{"role", "世界叙述：依据程序模拟事实与上轮叙事，输出当前周围世界概况（模拟环境由 AI 描绘）；不复述外部引用正文"}, {"permissions", json::array({"world.read", "world.narrate", "experience.read", "experience.write"})}}},
         {"reviewer_logic", {{"role", "核心变更独立评审：逻辑/自洽/过拟合（P3）"}, {"permissions", json::array({"core.review.propose", "board.request", "experience.read", "experience.write"})}}},
         {"reviewer_evidence", {{"role", "核心变更独立评审：证据/来源/频次/幅度（P3）"}, {"permissions", json::array({"core.review.propose", "board.request", "experience.read", "experience.write"})}}},
         {"reviewer_safety", {{"role", "核心变更独立评审：边界/安全/隐私/不可逆（P3）"}, {"permissions", json::array({"core.review.propose", "board.request", "experience.read", "experience.write"})}}},

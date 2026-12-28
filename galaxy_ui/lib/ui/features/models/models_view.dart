@@ -114,6 +114,7 @@ class _ChatMessage {
 class _ModelsViewState extends State<ModelsView> {
   static const Map<String, String> _agentFallbackRoles = {
     'planner': '任务规划：拆解目标、编排步骤并调度工具与子代理',
+    'world_narrator': '世界叙述：AI 描绘当前周围世界概况；外部信息由工具引用插入',
   };
 
   ModelsBundle? _bundle;

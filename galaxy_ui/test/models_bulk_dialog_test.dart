@@ -128,7 +128,7 @@ bool _applyEnabled(WidgetTester tester) {
 
 void main() {
   testWidgets(
-    'all scope: initial state disables apply, selection updates preview, apply returns main+10 agents selection',
+    'all scope: initial state disables apply, selection updates preview, apply returns main+11 agents selection',
     (tester) async {
       final applied = <BulkSetRequest>[];
       final host = await _openDialog(
@@ -147,7 +147,7 @@ void main() {
       expect(find.byKey(const Key('models_bulk_effort')), findsOneWidget);
       expect(find.byKey(const Key('models_bulk_scope_all')), findsOneWidget);
       expect(find.byKey(const Key('models_bulk_scope_unassigned')), findsOneWidget);
-      expect(find.text('全部：主模型 + 10 个代理'), findsOneWidget);
+      expect(find.text('全部：主模型 + 11 个代理'), findsOneWidget);
       expect(find.text('仅未指定的代理（保留已分配）'), findsOneWidget);
       expect(find.text('应用到全部'), findsOneWidget);
       expect(find.text('取消'), findsOneWidget);
@@ -162,17 +162,17 @@ void main() {
       expect(_applyEnabled(tester), isTrue);
       expect(
         _previewText(tester),
-        '将把 主模型 + 10 个代理 设为 opendesign::deepseek-v4-pro · 思考强度 默认（空）',
+        '将把 主模型 + 11 个代理 设为 opendesign::deepseek-v4-pro · 思考强度 默认（空）',
       );
 
       // Pick high effort -> preview updates.
       await _pickEffort(tester, 'high');
       expect(
         _previewText(tester),
-        '将把 主模型 + 10 个代理 设为 opendesign::deepseek-v4-pro · 思考强度 high',
+        '将把 主模型 + 11 个代理 设为 opendesign::deepseek-v4-pro · 思考强度 high',
       );
 
-      // Apply -> onApply called once with scope=all and all 10 agents, then closes.
+      // Apply -> onApply called once with scope=all and all 11 agents, then closes.
       await tester.tap(find.byKey(const Key('models_bulk_apply')));
       await tester.pumpAndSettle();
       expect(find.byKey(const Key('models_bulk_dialog')), findsNothing);
@@ -207,7 +207,7 @@ void main() {
 
       // Default scope copy reflects unassigned status in the tile subtitle.
       expect(
-        find.text('只设置 8 个未指定代理；主模型与已分配代理保持不变'),
+        find.text('只设置 9 个未指定代理；主模型与已分配代理保持不变'),
         findsOneWidget,
       );
 
@@ -216,7 +216,7 @@ void main() {
       await tester.pumpAndSettle();
       expect(
         _previewText(tester),
-        '仅将 8 个未指定代理 设为 local::qwen3-32b · 思考强度 默认（空）；主模型与已分配代理保持不变',
+        '仅将 9 个未指定代理 设为 local::qwen3-32b · 思考强度 默认（空）；主模型与已分配代理保持不变',
       );
       expect(_applyEnabled(tester), isTrue);
 
@@ -232,6 +232,7 @@ void main() {
         'kb_ingestion',
         'l4_curator',
         'mind_curator',
+        'world_narrator',
         'reviewer_evidence',
         'reviewer_safety',
         'executor_archivist',
@@ -268,12 +269,12 @@ void main() {
       expect(_previewText(tester), '没有未指定的代理，无需应用');
       expect(_applyEnabled(tester), isFalse);
 
-      // Back to all: 10 agents covered again, apply enabled.
+      // Back to all: 11 agents covered again, apply enabled.
       await tester.tap(find.byKey(const Key('models_bulk_scope_all')));
       await tester.pumpAndSettle();
       expect(
         _previewText(tester),
-        '将把 主模型 + 10 个代理 设为 opendesign::deepseek-v4-flash · 思考强度 默认（空）',
+        '将把 主模型 + 11 个代理 设为 opendesign::deepseek-v4-flash · 思考强度 默认（空）',
       );
       expect(_applyEnabled(tester), isTrue);
     },
@@ -310,7 +311,7 @@ void main() {
       // Selection is preserved after failure.
       expect(
         _previewText(tester),
-        '将把 主模型 + 10 个代理 设为 opendesign::deepseek-v4-flash · 思考强度 medium',
+        '将把 主模型 + 11 个代理 设为 opendesign::deepseek-v4-flash · 思考强度 medium',
       );
 
       // Failure 2: thrown exception is surfaced inline too.

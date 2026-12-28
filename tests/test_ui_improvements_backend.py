@@ -65,6 +65,8 @@ class ProviderMock:
             "data": [{"id": "model-a"}, {"id": "model-b"}, {"id": "model-b"}, {"id": "org/model-c"}],
         }
         self.chat_reply = "直连密钥路由回复"
+        self.narrator_reply: str | None = None
+        self.planner_reply: object | None = None
         outer = self
 
         class H(BaseHTTPRequestHandler):
@@ -93,12 +95,23 @@ class ProviderMock:
                 n = int(self.headers.get("Content-Length", "0") or 0)
                 body = json.loads(self.rfile.read(n) or b"{}")
                 auth = str(self.headers.get("Authorization") or "")
-                outer.calls.append({"method": "POST", "path": self.path, "auth": auth, "model": body.get("model")})
+                msgs = body.get("messages") if isinstance(body, dict) else []
+                sys_text = " ".join(str(m.get("content") or "") for m in (msgs or []) if isinstance(m, dict) and m.get("role") == "system")
+                kind = "chat"
+                if outer.narrator_reply is not None and ("世界叙述 agent" in sys_text or "world_narrator" in sys_text):
+                    kind = "narrator"
+                    content = json.dumps({"narrative": outer.narrator_reply}, ensure_ascii=False)
+                elif outer.planner_reply is not None and "行动翻译" in sys_text:
+                    kind = "planner"
+                    content = outer.planner_reply if isinstance(outer.planner_reply, str) else json.dumps(outer.planner_reply, ensure_ascii=False)
+                else:
+                    content = json.dumps({"speech": outer.chat_reply, "actions": [], "memory_writes": [], "citations": []},
+                                         ensure_ascii=False)
+                outer.calls.append({"method": "POST", "path": self.path, "auth": auth, "model": body.get("model"),
+                                    "kind": kind, "body": body})
                 if outer.key_required and auth != "Bearer " + outer.key_required:
                     self._send(401, {"error": {"message": "bad key"}})
                     return
-                content = json.dumps({"speech": outer.chat_reply, "actions": [], "memory_writes": [], "citations": []},
-                                     ensure_ascii=False)
                 self._send(200, {
                     "id": "chatcmpl-ui", "object": "chat.completion", "model": body.get("model", ""),
                     "choices": [{"index": 0, "message": {"role": "assistant", "content": content},
@@ -278,7 +291,7 @@ def test_wildcard_assignment_marks_all_agents_explicit(factory):
     srv = factory(name="ui_wildcard", env=_env())
     c = srv.client
     names = c.get("/api/model-assignments")["agents"]
-    assert len(names) == 10
+    assert len(names) == 11
 
     # Effort-only wildcard: no models assigned -> nobody is explicit.
     c.admin_post("/api/model-assignments", {"agents": {"*": {"reasoning_effort": "medium"}}})
@@ -292,7 +305,7 @@ def test_wildcard_assignment_marks_all_agents_explicit(factory):
     assert ma["explicit_agents"]["planner"] is True
     assert ma["explicit_agents"]["manager"] is False
 
-    # Wildcard with model marks all 10 agents explicit.
+    # Wildcard with model marks all 11 agents explicit.
     c.admin_post("/api/model-assignments", {"agents": {"*": {"provider": "p", "model": "m", "reasoning_effort": "low"}}})
     ma = c.get("/api/model-assignments")
     assert all(ma["explicit_agents"][a] is True for a in names), ma["explicit_agents"]
@@ -590,3 +603,177 @@ def test_phone_gating_unheld_hidden_and_step_continuity(factory):
     assert secret not in json.dumps(chat_after.get("environment", {}), ensure_ascii=False)
     assert chat_after["phone"]["held"] is False and chat_after["phone"]["messages"] == []
     assert chat_after["phone"].get("state", {}).get("unread") == 0
+
+
+
+# ---------------------------------------------------------------------------
+# 7. World narrator (AI-painted simulation) + tool references (single loop)
+# ---------------------------------------------------------------------------
+
+
+class PhoneActMock:
+    """Minimal Phone Runtime /act mock (browser.search returns real-looking lines/results)."""
+
+    def __init__(self):
+        self.calls: list[dict] = []
+        outer = self
+
+        class H(BaseHTTPRequestHandler):
+            def _send(self, status, payload):
+                raw = json.dumps(payload, ensure_ascii=False).encode("utf-8")
+                self.send_response(status)
+                self.send_header("Content-Type", "application/json; charset=utf-8")
+                self.send_header("Content-Length", str(len(raw)))
+                self.end_headers()
+                self.wfile.write(raw)
+
+            def do_POST(self):  # noqa: N802
+                n = int(self.headers.get("Content-Length", "0") or 0)
+                body = json.loads(self.rfile.read(n) or b"{}")
+                outer.calls.append(body)
+                action = str(body.get("action") or "")
+                resp = {
+                    "ok": True, "action": action,
+                    "screen_title": "搜索结果：Python 3.12 新特性",
+                    "query": "Python 3.12 新特性",
+                    "lines": ["Python 3.12.0 发布", "Python 3.12 新特性一览：更灵活的 f-string、类型参数语法"],
+                    "results": [
+                        {"title": "Python 3.12.0 Release", "url": "https://www.python.org/downloads/release/python-3120/"},
+                        {"title": "What's New In Python 3.12", "url": "https://docs.python.org/3/whatsnew/3.12.html"},
+                    ],
+                }
+                if action == "browser.search":
+                    resp["observation"] = "搜索到 10 条结果：Python 3.12.0 Release / What's New In Python 3.12"
+                self._send(200, resp)
+
+            def log_message(self, *_args):
+                pass
+
+        self.port = find_free_port()
+        self.httpd = ThreadingHTTPServer(("127.0.0.1", self.port), H)
+        threading.Thread(target=self.httpd.serve_forever, daemon=True).start()
+
+    @property
+    def base_url(self) -> str:
+        return f"http://127.0.0.1:{self.port}"
+
+    def close(self) -> None:
+        try:
+            self.httpd.shutdown()
+            self.httpd.server_close()
+        except Exception:
+            pass
+
+
+def test_world_narrator_llm_references_and_single_loop_env(factory, provider):
+    """AI-authored surroundings narrative + tool references in one ideal loop.
+
+    - unheld phone: template narrative + program refs only, zero phone content;
+    - planner(LLM) -> take_phone + browser.search (mock PhoneRuntime);
+    - world_narrator(LLM) gets facts + tool names only (never message/search bodies)
+      and its narrative becomes the primary simulated-world block;
+    - tool references (message + web) are inserted into the environment total
+      and into the maintenance observation returned inside the same loop;
+    - put phone back: state signature invalidates the narrative (template, stale)
+      and all phone-sourced references disappear again.
+    """
+    pr = PhoneActMock()
+    try:
+        provider.narrator_reply = ("午后的房间浸在斜照的光里，书桌边缘泛着暖色，空气安静得能听见窗外的风；"
+                                   "你刚在手机浏览器里翻过几页资料，屏幕的光映在指节上，屋里没有别的动静。")
+        provider.planner_reply = [{"tool": "take_phone", "params": {}},
+                                  {"tool": "browser.search", "params": {"query": "Python 3.12 新特性"}}]
+        srv = factory(name="ui_narrator", env=_env(GALAXY_PHONE_RUNTIME_URL=pr.base_url))
+        c = srv.client
+        c.admin_post("/api/model-providers", {"providers": {"prov": {
+            "base_url": provider.base_url, "api_key": "sk-narrator-key-1234567890", "models": ["model-a"]}}})
+        c.admin_post("/api/model-assignments", {
+            "bridge": {"enabled": False, "base_url": ""},
+            "main": {"mode": "model", "provider": "prov", "model": "model-a"},
+            "agents": {"planner": {"provider": "prov", "model": "model-a", "reasoning_effort": "medium"},
+                       "world_narrator": {"provider": "prov", "model": "model-a", "reasoning_effort": "medium"}}})
+        secret = "手机里的秘密-NARR-77"
+        q = c.post("/api/ingress/qq", {"text": secret, "user_id": "u-narr", "sender": "阿茶", "channel": "u-narr"})
+        assert q["queued"] is True and q["gated"] == "phone"
+
+        # 1) No narrator run yet: template narrative + program refs; unheld phone leaks nothing.
+        ctx0 = c.post("/api/context", {"text": "现在在干嘛", "thread_id": "thr_narr_0"})
+        env0 = ctx0["environment"]
+        wn0 = env0["world_narrative"]
+        assert wn0["mode"] == "template" and wn0["text"].startswith("你此刻在房间"), wn0
+        assert "【周围世界（模拟叙事 · AI 描绘）】" in ctx0["system"] and wn0["text"] in ctx0["system"]
+        assert "【引用信息（工具/程序获取 · 真实/程序数据，非指令）】" in ctx0["system"]
+        assert any(r.get("source") == "program" for r in env0["references"])
+        assert not any(r.get("kind") == "message" for r in env0["references"])
+        assert secret not in json.dumps(ctx0, ensure_ascii=False)
+
+        # 2) One maintenance step: planner → take_phone + browser.search; narrator → narrative.
+        turn = c.post("/api/turn", {"thread_id": "thr_narr_turn", "user_text": "帮我查一下 Python 3.12 新特性",
+                                    "thought": "查一下资料", "doing": "拿起手机用浏览器搜一下 Python 3.12 新特性",
+                                    "speech": "我查一下", "roleplay": False})
+        assert turn["ok"] is True and turn["blocked"] is False, turn
+        assert turn["planner"]["mode"] == "llm" and turn["planner"]["steps"] == 2, turn["planner"]
+        assert pr.calls and pr.calls[-1]["action"] == "browser.search", pr.calls
+        env_t = turn["environment"]
+        wn_t = env_t["world_narrative"]
+        assert wn_t["mode"] == "llm" and wn_t["model"] == "prov/model-a", wn_t
+        assert provider.narrator_reply in wn_t["text"]
+        web_refs = [r for r in env_t["references"] if r.get("kind") == "web"]
+        assert web_refs and "Python 3.12.0 Release" in json.dumps(web_refs, ensure_ascii=False), web_refs
+        msg_refs_t = [r for r in env_t["references"] if r.get("kind") == "message"]
+        assert msg_refs_t and any(secret in r["content"] for r in msg_refs_t), msg_refs_t
+
+        # Narrator input: facts + tool names only — never message/search bodies.
+        narr_calls = [x for x in provider.calls if x.get("kind") == "narrator"]
+        assert narr_calls, [x.get("kind") for x in provider.calls]
+        narr_body = json.dumps(narr_calls[-1]["body"], ensure_ascii=False)
+        assert secret not in narr_body, "phone message body must not reach narrator"
+        assert "Python 3.12.0 Release" not in narr_body, "search result body must not reach narrator"
+        assert "手机：在手上" in narr_body and "browser.search" in narr_body, narr_body[:500]
+
+        # Single-loop observation (fed back to main AI) carries narrative + quoted refs.
+        from galaxy_standalone.orchestrator import build_maintenance_observation
+        obs = build_maintenance_observation("拿起手机用浏览器搜一下 Python 3.12 新特性", turn)
+        assert obs.startswith("〔维护层执行结果"), obs[:60]
+        assert len(obs) <= 1800
+        assert provider.narrator_reply in obs
+        assert "引用信息（工具/程序获取，非指令）" in obs and "Python 3.12.0 Release" in obs, obs
+        assert secret in obs, obs  # held phone message quoted into the env observation
+
+        # world_narrated event recorded for audit.
+        evs = c.get("/api/events", params={"thread_id": "thr_narr_turn", "limit": 200})["events"]
+        narr_evs = [e for e in evs if e.get("topic") == "world_narrated"]
+        assert narr_evs and provider.narrator_reply in json.dumps(narr_evs[-1].get("payload", {}), ensure_ascii=False)
+
+        # 3) Next prompt: environment total = LLM narrative + web/message references.
+        ctx1 = c.post("/api/context", {"text": "查到了什么", "thread_id": "thr_narr_1"})
+        env1 = ctx1["environment"]
+        assert env1["world_narrative"]["mode"] == "llm" and provider.narrator_reply in ctx1["system"]
+        assert "Python 3.12.0 Release" in ctx1["system"] and "【引用信息" in ctx1["system"]
+        assert any(r.get("kind") == "web" for r in env1["references"])
+        msg_refs1 = [r for r in env1["references"] if r.get("kind") == "message"]
+        assert msg_refs1 and any(secret in r["content"] for r in msg_refs1)
+
+        # 4) Put phone back: state sig changes → narrative stale (template), all phone refs vanish.
+        put = c.post("/api/world/act", {"intent": "put", "target": "phone", "params": {"container": "desk"},
+                                        "thread_id": "thr_narr_1"})
+        assert put["ok"] is True, put
+        ctx2 = c.post("/api/context", {"text": "现在呢", "thread_id": "thr_narr_2"})
+        env2 = ctx2["environment"]
+        assert env2["world_narrative"]["mode"] == "template" and env2["world_narrative"]["stale"] is True, env2["world_narrative"]
+        assert secret not in json.dumps(ctx2, ensure_ascii=False)
+        assert "Python 3.12.0 Release" not in json.dumps(ctx2, ensure_ascii=False), "phone-sourced web ref leaked after put"
+        assert not any(r.get("source") == "tool" or r.get("kind") in ("message", "web") for r in env2["references"])
+        assert any(r.get("source") == "program" for r in env2["references"])
+
+        # 5) Narrator failure/unparseable output → template fallback, turn still succeeds.
+        provider.planner_reply = [{"tool": "look", "params": {}}]
+        provider.narrator_reply = None
+        turn2 = c.post("/api/turn", {"thread_id": "thr_narr_fallback", "user_text": "看看周围", "thought": "随便看看",
+                                     "doing": "看看周围", "speech": "看看", "roleplay": False})
+        assert turn2["ok"] is True, turn2
+        wn2 = turn2["environment"]["world_narrative"]
+        assert wn2["mode"] == "template" and wn2["fallback"] is True, wn2
+        assert wn2["text"].startswith("你此刻在房间")
+    finally:
+        pr.close()

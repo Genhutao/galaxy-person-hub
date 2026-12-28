@@ -362,7 +362,7 @@ void main() {
   group('one-click bulk assignment patch', () {
     final routeKey = 'opendesign::deepseek-v4-flash';
 
-    test('all scope writes explicit main + explicit entry for all 10 agents', () {
+    test('all scope writes explicit main + explicit entry for all 11 agents', () {
       final patch = buildBulkAssignmentsPatch(
         provider: 'opendesign',
         model: 'deepseek-v4-flash',
@@ -379,7 +379,7 @@ void main() {
       });
       final agents = patch['agents'] as Map<String, dynamic>;
       expect(agents.keys.toList(), kTestAgentNames);
-      expect(agents.length, 10);
+      expect(agents.length, 11);
       expect(agents.containsKey('*'), isFalse);
       for (final name in kTestAgentNames) {
         expect(agents[name], {
@@ -419,6 +419,7 @@ void main() {
         'kb_ingestion': '  ',
         'l4_curator': 'deepseek-v4-flash',
         'mind_curator': '',
+        'world_narrator': '',
         'reviewer_evidence': '',
         'reviewer_logic': 'other::model',
         'reviewer_safety': '',
@@ -440,6 +441,7 @@ void main() {
         'context_curator',
         'kb_ingestion',
         'mind_curator',
+        'world_narrator',
         'reviewer_evidence',
         'reviewer_safety',
         'executor_archivist',
@@ -448,7 +450,7 @@ void main() {
       expect(agents.containsKey('manager'), isFalse);
       expect(agents.containsKey('l4_curator'), isFalse);
       expect(agents.containsKey('reviewer_logic'), isFalse);
-      expect(agents.keys.length, 7);
+      expect(agents.keys.length, 8);
       for (final v in agents.values) {
         expect(v, {
           'provider': 'opendesign',

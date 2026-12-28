@@ -49,7 +49,7 @@ List<String> _renderedText(WidgetTester tester) {
 
 void main() {
   testWidgets(
-    'ModelsView one-click set: button opens dialog, applies main+10 agents, reloads, updates counters and keeps only-assigned filter',
+    'ModelsView one-click set: button opens dialog, applies main+11 agents, reloads, updates counters and keeps only-assigned filter',
     (tester) async {
       final provider = sampleProvider(
         configured: true,
@@ -90,7 +90,7 @@ void main() {
       expect(find.byKey(const Key('models_view')), findsOneWidget);
       expect(find.byKey(const Key('models_bulk_set')), findsOneWidget);
       expect(find.text('一键设置全部'), findsOneWidget);
-      expect(find.text('已分配 0 / 10 代理'), findsOneWidget);
+      expect(find.text('已分配 0 / 11 代理'), findsOneWidget);
       expect(find.text('密钥已配置 · ••••••••abcd'), findsOneWidget);
       expect(find.textContaining('api_key_env'), findsNothing);
       expect(find.textContaining('环境变量'), findsNothing);
@@ -124,7 +124,7 @@ void main() {
       await _pickBulkEffort(tester, 'high');
       expect(
         find.textContaining(
-          '将把 主模型 + 10 个代理 设为 opendesign::deepseek-v4-pro · 思考强度 high',
+          '将把 主模型 + 11 个代理 设为 opendesign::deepseek-v4-pro · 思考强度 high',
         ),
         findsOneWidget,
       );
@@ -157,7 +157,7 @@ void main() {
       // Success toast matches the example wording.
       expect(
         app.toastTexts,
-        contains('已设置 主模型 + 10 个代理：opendesign::deepseek-v4-pro · high'),
+        contains('已设置 主模型 + 11 个代理：opendesign::deepseek-v4-pro · high'),
       );
       expect(
         app.recordedToasts.last.kind,
@@ -166,8 +166,8 @@ void main() {
 
       // Reload happened; counters and hero reflect the new explicit assignments.
       expect(repo.fetchBundleCount, greaterThanOrEqualTo(2));
-      expect(find.text('已分配 10 / 10 代理'), findsOneWidget);
-      expect(find.text('10 / 10'), findsOneWidget);
+      expect(find.text('已分配 11 / 11 代理'), findsOneWidget);
+      expect(find.text('11 / 11'), findsOneWidget);
       expect(find.text('推理强度 high'), findsOneWidget);
       // Dirty indicators reset after reload.
       expect(find.textContaining('项待保存'), findsNothing);
@@ -225,7 +225,7 @@ void main() {
         },
       );
       final app = await _pumpModelsView(tester, repo);
-      expect(find.text('已分配 2 / 10 代理'), findsOneWidget);
+      expect(find.text('已分配 2 / 11 代理'), findsOneWidget);
 
       await tester.ensureVisible(find.byKey(const Key('models_bulk_set')));
       await tester.pumpAndSettle();
@@ -237,7 +237,7 @@ void main() {
       await tester.pumpAndSettle();
       expect(
         find.textContaining(
-          '仅将 8 个未指定代理 设为 opendesign::deepseek-v4-flash · 思考强度 默认（空）；主模型与已分配代理保持不变',
+          '仅将 9 个未指定代理 设为 opendesign::deepseek-v4-flash · 思考强度 默认（空）；主模型与已分配代理保持不变',
         ),
         findsOneWidget,
       );
@@ -256,6 +256,7 @@ void main() {
         'kb_ingestion',
         'l4_curator',
         'mind_curator',
+        'world_narrator',
         'reviewer_evidence',
         'reviewer_logic',
         'reviewer_safety',
@@ -264,7 +265,7 @@ void main() {
       // manager and planner were already assigned -> untouched.
       expect(agents.containsKey('manager'), isFalse);
       expect(agents.containsKey('planner'), isFalse);
-      expect(agents.length, 8);
+      expect(agents.length, 9);
       for (final v in agents.values) {
         expect(v, {
           'provider': 'opendesign',
@@ -273,13 +274,13 @@ void main() {
         });
       }
 
-      // Main model route is unchanged; all 10 agents now assigned.
+      // Main model route is unchanged; all 11 agents now assigned.
       expect(
         app.toastTexts,
-        contains('已设置 8 个未指定代理：opendesign::deepseek-v4-flash · 默认（空）'),
+        contains('已设置 9 个未指定代理：opendesign::deepseek-v4-flash · 默认（空）'),
       );
-      expect(find.text('已分配 10 / 10 代理'), findsOneWidget);
-      expect(find.text('10 / 10'), findsOneWidget);
+      expect(find.text('已分配 11 / 11 代理'), findsOneWidget);
+      expect(find.text('11 / 11'), findsOneWidget);
       expect(
         find.text('route key  opendesign::deepseek-v4-flash'),
         findsOneWidget,

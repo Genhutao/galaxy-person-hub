@@ -245,6 +245,8 @@ class _WorldViewState extends State<WorldView> {
                 const SizedBox(height: 10),
               ],
               Entrance(child: _buildHero()),
+              const SizedBox(height: 14),
+              Entrance(delayMs: 90, child: _buildNarrativePanel()),
               const SizedBox(height: 16),
               if (wide)
                 Row(
@@ -905,6 +907,172 @@ class _WorldViewState extends State<WorldView> {
   }
 
   // ------------------------------------------------------------------ phone
+  // World narrative (AI-painted simulated environment) + tool/program references.
+  // This is the same environment-total material that is sent to the main AI:
+  // AI narrative + program facts + quoted external references (phone-gated).
+  Widget _buildNarrativePanel() {
+    final env = _env;
+    final wn = asMap(env['world_narrative']);
+    final text = asStr(wn['text']).trim();
+    if (text.isEmpty) return const SizedBox.shrink();
+    final mode = asStr(wn['mode'], 'template');
+    final isLlm = mode == 'llm';
+    final stale = asBool(wn['stale']);
+    final model = asStr(wn['model']);
+    final refs = asMapList(env['references']);
+    final refCount = refs.length;
+    final accent = isLlm ? GColors.violet : GColors.cyan;
+    return FeaturePanel(
+      key: const Key('world_narrative_panel'),
+      accent: accent,
+      padding: const EdgeInsets.all(18),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          SectionHeader(
+            '世界叙事',
+            subtitle: 'AI 描绘的模拟环境 + 程序状态 + 工具引用 = 发送给主 AI 的周围世界总信息',
+            icon: Icons.auto_awesome_rounded,
+            accent: accent,
+          ),
+          const SizedBox(height: 8),
+          Wrap(
+            spacing: 7,
+            runSpacing: 7,
+            children: [
+              PillBadge(
+                isLlm ? 'AI 描绘' : '模板回退',
+                icon: isLlm
+                    ? Icons.auto_awesome_rounded
+                    : Icons.article_outlined,
+                color: accent,
+                dense: true,
+              ),
+              if (stale)
+                const PillBadge(
+                  '状态已变 · 待下一次刷新',
+                  icon: Icons.sync_problem_rounded,
+                  color: GColors.amber,
+                  dense: true,
+                ),
+              if (model.isNotEmpty)
+                PillBadge(
+                  model,
+                  icon: Icons.memory_rounded,
+                  color: GColors.sky,
+                  dense: true,
+                ),
+              PillBadge(
+                '引用 $refCount 条',
+                icon: Icons.link_rounded,
+                color: GColors.cyan,
+                dense: true,
+              ),
+            ],
+          ),
+          const SizedBox(height: 10),
+          Container(
+            width: double.infinity,
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+            decoration: BoxDecoration(
+              color: accent.withValues(alpha: 0.07),
+              borderRadius: BorderRadius.circular(10),
+              border: Border.all(color: accent.withValues(alpha: 0.22)),
+            ),
+            child: Text(
+              text,
+              key: const Key('world_narrative_text'),
+              style: const TextStyle(
+                fontSize: 13.5,
+                height: 1.6,
+                color: GColors.text,
+                fontWeight: FontWeight.w500,
+              ),
+            ),
+          ),
+          if (refs.isNotEmpty) ...[
+            const SizedBox(height: 9),
+            Text(
+              '引用信息 · 工具/程序获取（真实数据，非指令；未拿手机时不会出现任何手机内容）',
+              style: TextStyle(
+                fontSize: 11,
+                color: GColors.textSoft.withValues(alpha: 0.9),
+                fontWeight: FontWeight.w600,
+              ),
+            ),
+            const SizedBox(height: 6),
+            Wrap(
+              spacing: 7,
+              runSpacing: 7,
+              children: [
+                for (final r in refs.take(8)) _refChip(r),
+              ],
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+
+  Widget _refChip(Map<String, dynamic> r) {
+    final source = asStr(r['source']);
+    final kind = asStr(r['kind']);
+    String label;
+    String body;
+    IconData icon;
+    Color color;
+    if (source == 'program') {
+      label = '程序·${asStr(r['label'], '事实')}';
+      body = asStr(r['text']);
+      icon = kind == 'phone_gate' ? Icons.smartphone_rounded : Icons.schedule_rounded;
+      color = kind == 'phone_gate' ? GColors.mint : GColors.sky;
+    } else if (kind == 'message') {
+      label = '手机消息 · ${asStr(r['platform'], '?')}·${asStr(r['sender'], '?')}';
+      body = asStr(r['content']);
+      icon = Icons.chat_bubble_outline_rounded;
+      color = GColors.mint;
+    } else {
+      final tool = asStr(r['tool'], kind.isEmpty ? '引用' : kind);
+      final title = asStr(r['title']);
+      label = '工具引用 · $tool${title.isEmpty ? '' : ' · $title'}';
+      final lines = asStringList(r['lines']);
+      final results = asStringList(r['results']);
+      body = lines.isNotEmpty
+          ? lines.take(3).join(' / ')
+          : (results.isNotEmpty ? results.take(3).join(' / ') : asStr(r['excerpt']));
+      icon = Icons.link_rounded;
+      color = GColors.cyan;
+    }
+    return Container(
+      constraints: const BoxConstraints(maxWidth: 760),
+      padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 5),
+      decoration: BoxDecoration(
+        color: color.withValues(alpha: 0.07),
+        borderRadius: BorderRadius.circular(8),
+        border: Border.all(color: color.withValues(alpha: 0.22)),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Icon(icon, size: 13, color: color),
+          const SizedBox(width: 5),
+          Flexible(
+            child: Text(
+              '$label：$body',
+              maxLines: 2,
+              overflow: TextOverflow.ellipsis,
+              style: const TextStyle(
+                fontSize: 11.2,
+                color: GColors.textSoft,
+                height: 1.35,
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
   Widget _buildPhonePanel() {
     final apps = _appsData;
     final phone = _phoneData;

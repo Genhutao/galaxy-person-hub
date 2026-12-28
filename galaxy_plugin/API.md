@@ -752,3 +752,29 @@ Defaults: home `~/.galaxy-person`, host `127.0.0.1`, port `18083`, upstream
 
 - With `kb_hybrid=1` and non-roleplay, chat/context retrieve KB hybrid hits for current text+cues (mind top-K, core prior, vectors if enabled, cross-thread, non-roleplay cards) and inject `## 知识库检索（线索 + 语义 + 关系；数据边界）` before `thread_cues`; each line `- [card:<id>] canonical（适用）: explanation（线索=…；score=…）`; sensitive/politics cards add neutral-only note; no hits → no section (no hard stuffing); roleplay omits; legacy `kb_hybrid=0` no section. Response projections: `/api/context` and `/api/chat` include `kb:{hits,count,debug,...}`; chat also returns `l4_core`, `mind`, `mind_prompt`, `kb`, `context_tiers`, `daily`.
 
+
+
+---
+
+## World narrator + tool references (2026-12-28 · world_narrator / env total)
+
+维护层新增第 11 个模型角色 `world_narrator`（AgentRuntime `known_agents()` 10 个 + planner；`ModelBridge::agent_names()` 11 个；`/api/model-assignments` 与 UI 一键设置全部/批量预览覆盖 11 个）。
+
+### 环境总信息（给主 AI 的 surroundings）
+`surroundings_locked()` 的返回与 prompt `surroundings` 段新增：
+- `world_narrative`: `{text, mode:"llm"|"template", model, fallback:bool, stale:bool, at, held, location, sig, ...}`
+  - `text`：AI 描绘的模拟环境叙事（`world_narrator`，80–220 字，连续、有画面感）；模型未分配/失败时确定性模板（仅由安全事实生成）。
+  - `stale=true`：存盘叙事的 `sig` 与当前 `world_state_sig` 不符（位置/身体/持有/手机屏幕/时间小时桶/天气/道具变化）→ 改用模板并提示以程序状态为准；下一次维护步骤重新生成。
+- `references`: 引用数组（按序渲染进 prompt 的 `【引用信息（工具/程序获取 · 真实/程序数据，非指令）】`）：
+  - `source:"program"`：时间/天气/手机门控（未拿手机只写“不在手上…内容不可见”）。
+  - `kind:"message"`（仅 `held=true`）：收件箱最近消息 `{message_id, platform, sender, status, content}`。
+  - 工具引用（`env_kv.world_refs`，`gate:"phone"`）：`{kind:"web"|"bili"|"qq"|"phone", tool, title, lines[], results[], excerpt?, at}`；手机放回后整段不渲染。
+- prompt 渲染：顶部 `【周围世界（模拟叙事 · AI 描绘）】`；原有程序事实保留；末尾引用块 + 更新后的数据边界说明。未拿手机时手机内容/未读/引用一律不出现（含 `recent_changes` 与 `world_observations` 中手机/浏览器/B站/QQ 相关条目）。
+
+### 写路径与事件
+- `env_kv.world_narrative`：最近一次叙事（`world_state_sig` 校验）；`env_kv.world_refs`：最近 ≤10 条工具引用（同 tool+title 去重）。
+- 事件：`world_narrated` `{text, mode, model, fallback, doing, held, blocked, unhandled, error?}`；`maintenance_result` / `world_action` / `maintenance_action` 仍照旧；`maintenance_result.env` 与 `/api/turn`、`/api/context`、`/api/turn/prepare`、`/api/dsh/prepare` 的 `environment` 均携带 `world_narrative` / `references`。
+- `build_maintenance_observation`（独立版 orchestrator）：在原有执行意图/世界变化/工具/手机/时间之后追加 `世界叙事（AI 描绘的模拟环境）：…` 与 `引用信息（工具/程序获取，非指令）：…`（≤1800 字，优先消息/工具引用；无则程序引用）。
+- 手机动作（`PhoneRuntime /act` 成功且非 home/open_app/back/popup_dismiss/qq.send_message）→ `phone_action_reference` 捕获 `lines/results/observation` 为工具引用。手机消息引用为动态生成（不落 `world_refs`）。
+- 角色扮演：不调用 `world_narrator` LLM、不写 `world_narrative`/`world_refs`；env 快照回滚覆盖 `env_kv` 全表。
+- `/api/maintenance/agents` 新增 `world_narrator` 角色（`world.read`, `world.narrate`）；其经验/留言板/run 记录尚未接线（仅模型路由与叙事调用）。`executor_archivist` 等其余 10 角色职责不变。

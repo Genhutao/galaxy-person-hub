@@ -338,6 +338,13 @@ private:
                                     json& outbox_items, json& outbox_ids,
                                     int& actions_failed, json& maintenance_out,
                                     const std::string& user_text = "");
+    // World narrator (AI-authored simulated surroundings) + tool reference
+    // snapshots. Called at the end of a maintenance step (non-roleplay) to write
+    // env_kv.world_narrative / emit world_narrated; tools append env_kv.world_refs.
+    json refresh_world_narrative_locked(const std::string& thread_id, const std::string& doing,
+                                        const std::string& thought, const json& trace,
+                                        bool blocked, bool unhandled,
+                                        std::vector<std::string>& event_ids);
     json history_from_thread(const std::string& thread_id, bool roleplay, const std::string& exclude_event_id = "");
     json normalize_role_input(const json& raw);
     json store_prompt_locked(const CompiledPrompt& compiled, const std::string& provider, const std::string& thread_id,

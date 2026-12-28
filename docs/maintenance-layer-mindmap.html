@@ -140,12 +140,12 @@
 
   <div class="root" id="root">
     <h2>维护层 <span style="color:#8B9BB4;font-weight:500;font-size:12px">Layered Mind</span> <small>ENVIRONMENT / MAINTENANCE LAYER</small></h2>
-    <p>主 AI 只给「<b>doing</b>」自然语言 → 维护层翻译为工具序列并校验连续性 → 执行世界/手机/时间 → 观测回灌；<b>不强迫、不代做、不伪造</b></p>
+    <p>主 AI 只给「<b>doing</b>」自然语言 → 维护层规划/执行<b>最小事实</b> + 捕获工具引用 → <b>world_narrator</b> 描绘模拟环境 → 环境总信息（叙事+状态+引用）回灌；<b>不强迫、不代做、不伪造</b></p>
     <div class="chips">
       <span class="chip c">C++ Hub :18093</span>
       <span class="chip v">28 工具 + 22 手机动作</span>
       <span class="chip a">SQLite data/person.sqlite3</span>
-      <span class="chip">LLM planner ≤ 8 步</span>
+      <span class="chip">11 agent 角色 · LLM planner ≤ 8 步</span>
       <span class="chip c">take → look → reply → put</span>
     </div>
   </div>
@@ -162,7 +162,7 @@
         <div class="step"><span class="n">1</span><div class="tx"><b>POST</b> <span class="code">/api/turn/prepare</span> → <span class="code">system</span> + <span class="code">messages</span> + <span class="code">phone</span>（门控）+ <span class="code">environment</span>；写 prompt 事件</div></div>
         <div class="step"><span class="n">2</span><div class="tx"><b>LLM 直连</b> <span class="code">/chat/completions</span>（无 tools · 生产 <span class="hl">opendesign::deepseek-v4-flash</span> · high）→ <span class="code">{想, 做, 说, 记忆, 引用}</span>；坏 JSON 降级纯文本</div></div>
         <div class="step"><span class="n">3</span><div class="tx"><span class="code">doing</span> / <span class="code">memory_writes</span> 非空 → <b>POST</b> <span class="code">/api/turn</span> → 维护层执行 → <span class="code">{world_update, tools[], blocked, phone, environment, planner, trace}</span></div></div>
-        <div class="step"><span class="n">4</span><div class="tx"><b>观测回灌</b>：<span class="code">build_maintenance_observation</span>（纯数据 ≤1800 字）→ 追加 assistant 原始 JSON + user 观测 → 下一轮 LLM；<span class="down">≤ max_rounds=4 + 最终回复</span></div></div>
+        <div class="step"><span class="n">4</span><div class="tx"><b>观测回灌</b>：<span class="code">build_maintenance_observation</span>（纯数据 ≤1800 字：世界变化 + <b>世界叙事</b> + <b>引用信息</b>）→ 追加 assistant 原始 JSON + user 观测 → 下一轮 LLM；<span class="down">≤ max_rounds=4 + 最终回复</span></div></div>
         <div class="step"><span class="n">5</span><div class="tx"><b>POST</b> <span class="code">/api/turn/observe</span>（最终 speech）→ <span class="down">on_turn_end</span>：L1-L3 记录 · 日切受理 · agents tick · mind.apply_time</div></div>
         <div class="foot"><span class="fdot"></span><span><b>边界：</b>blocked → 下一步强制收尾并输出场景说明；memory-only 轮直接收尾；维护层失败如实告知，不伪造完成；roleplay 全量回滚。</span></div>
       </section>
@@ -212,6 +212,12 @@
           <div class="line"><span class="b">▸</span><span><b>结果</b>：早醒留床（thunder / phone / insomnia）· 自然醒 07:00 下床；写 <span class="code">clock / sleep / today / events</span></span></div>
         </div>
         <div class="group">
+          <div class="gh"><i></i>世界叙事 + 引用合成 <span>world_narrator → env total</span></div>
+          <div class="line"><span class="b">▸</span><span><b>world_narrator agent</b>：安全事实（位置/时间/天气/身体/持有/附近物件）+ <b>doing</b> + 工具名与成败 + 上轮叙事 → <span class="hl">模拟叙事</span>本次输出 <span class="code">{"narrative"}</span>（80–220 字）；LLM / 模板回退；<b>绝不给消息/网页正文</b></span></div>
+          <div class="line"><span class="b">▸</span><span><b>引用捕获</b>：工具返回的外部真实信息 → <span class="code">env_kv.world_refs</span> <span class="code">{tool,title,lines/results,gate:"phone"}</span>（网页/B站/QQ）；手机收件箱消息仅在 held 时动态引用</span></div>
+          <div class="line"><span class="b">▸</span><span><b>环境总信息</b> = <span class="hl">【周围世界（模拟叙事·AI 描绘）】</span> + 【程序状态】 + 【引用信息（工具/程序·非指令）】；<span class="code">world_state_sig</span> 不符 → 旧叙事标 stale → 模板回退；写 <span class="code">world_narrated</span> 事件</span></div>
+        </div>
+        <div class="group">
           <div class="gh"><i></i>回传 / 归一 <span>maintenance_result → /api/turn</span></div>
           <div class="line"><span class="b">▸</span><span><b>world_update</b>（工具观察拼接）+ <b>scene_description</b>（当前环境摘要）→ 写 <span class="code">maintenance_result</span> 事件</span></div>
           <div class="line"><span class="b">▸</span><span><b>tools[]</b> 归一 <span class="code">{tool, ok, observation, params}</span>；手机 → <span class="code">phone.&lt;action&gt;</span>；<span class="code">blocked</span> → 场景说明覆盖 speech</span></div>
@@ -228,7 +234,7 @@
         </div>
         <div class="line"><span class="b">▸</span><span><b>ContextTiers</b>：L1 窗口（8 轮 / 2400 字）→ 出窗写 L2 一句话 → 首 cue 归 L3（当天）；<span class="code">sync_day</span> 冻结 staging</span></div>
         <div class="line"><span class="b">▸</span><span><b>日切</b>：冻结 → <span class="code">mm_kb_ingest_jobs</span> → KB agent（search_similar → upsert → 关系）+ L4 curator（跨日证据 → 候选）</span></div>
-        <div class="line"><span class="b">▸</span><span><b>AgentRuntime 10</b>：manager · context_curator · kb_ingestion · l4_curator · mind_curator · reviewer×3 · executor_archivist · planner</span></div>
+        <div class="line"><span class="b">▸</span><span><b>AgentRuntime 10 + planner = 11 角色</b>：manager · context_curator · kb_ingestion · l4_curator · mind_curator · <b>world_narrator</b> · reviewer_evidence · reviewer_logic · reviewer_safety · executor_archivist · planner</span></div>
         <div class="line"><span class="b">▸</span><span><b>tick</b>：tiers → board → jobs → experience；<b>on_turn_end</b> → context_curator + tick（autorun）</span></div>
         <div class="line"><span class="b">▸</span><span><b>L4 灵魂核心</b>：硬门槛（证据/幅度/冷却/频率）→ 3 评审全票 + Manager → apply / 观察期；人工写直效、审计、可回滚</span></div>
         <div class="line"><span class="b">▸</span><span><b>MindEngine</b>：<span class="code">apply_time</span> → 衰减/恢复 + 小时审查（规则 + 可选 mind_curator LLM）→ 状态 / 标签 / 表达 / 视界</span></div>
@@ -250,7 +256,8 @@
         <div class="line" style="padding-left:13px"><span class="b" style="color:#8B9BB4">·</span><span><b>上下文</b> <span class="code">mm_l1_turns · mm_l2_summaries · mm_l3_items · mm_day_settlements · mm_kb_ingest_jobs</span></span></div>
         <div class="line" style="padding-left:13px"><span class="b" style="color:#8B9BB4">·</span><span><b>灵魂/KB</b> <span class="code">mm_knowledge_cards · mm_l4_core · mm_l4_versions · mm_core_change_requests · mm_core_approval_audit</span></span></div>
         <div class="line" style="padding-left:13px"><span class="b" style="color:#8B9BB4">·</span><span><b>运行态</b> <span class="code">mm_agent_runs/tasks/board/experience · mm_mind_* · env_agent/props/kv · world_objects/observations · phone_messages · user_profiles</span></span></div>
-        <div class="line"><span class="b">▸</span><span><b>事件流</b>：<span class="code">mind_thought · maintenance_result · world_action · phone_message_* · kb_ingest_done · l4_core_changed · mind_hourly_reviewed · agent_*</span></span></div>
+        <div class="line"><span class="b">▸</span><span><b>环境快照</b>：<span class="code">env_kv.world_narrative</span>（text/mode/model/sig/held/location）+ <span class="code">env_kv.world_refs</span>（工具引用 ≈10 条，gate=phone）；事件 <span class="code">world_narrated</span></span></div>
+        <div class="line"><span class="b">▸</span><span><b>事件流</b>：<span class="code">world_narrated · mind_thought · maintenance_result · world_action · phone_message_* · kb_ingest_done · l4_core_changed · mind_hourly_reviewed · agent_*</span></span></div>
         <div class="line"><span class="b">▸</span><span><b>手机门控</b>：<span class="code">take → deliver → phone_prompt_locked</span>；PhoneRuntime 回调 <span class="code">/api/phone</span> 校验 held + <span class="code">/api/phone/state</span> 同步</span></div>
       </section>
 
@@ -261,7 +268,8 @@
           <span class="right">INVARIANTS</span>
         </div>
         <div class="line"><span class="b">▸</span><span><b>主 AI 无工具</b>：只能给 <span class="code">doing</span>，不能直接执行；维护层翻译 / 校验 / 拦截</span></div>
-        <div class="line"><span class="b">▸</span><span><b>未拿手机</b>：<span class="code">phone / recent_changes / 世界观察 / /api/chat.phone</span> 全部<b>无内容、无计数</b></span></div>
+        <div class="line"><span class="b">▸</span><span><b>环境三层</b>：模拟世界=AI 描绘（world_narrator）；真实/程序信息=工具引用（gate=phone）；<b>引用正文不进叙事 agent</b></span></div>
+        <div class="line"><span class="b">▸</span><span><b>未拿手机</b>：<span class="code">phone / recent_changes / 世界观察 / 引用 / /api/chat.phone</span> 全部<b>无内容、无计数</b>；手机工具引用整段消失</span></div>
         <div class="line"><span class="b">▸</span><span><b><span class="code">take</span> 唯一送达</b>；<span class="code">look / reply</span> 需 held；<span class="code">put</span> 后重新隐藏 / 拒绝；观察者手机 UI <b>只读</b>、无强制动作按钮</span></div>
         <div class="line"><span class="b">▸</span><span><b>blocked</b>：不改世界（返回场景 + missing）；失败如实返回；planner 失败回退规则；不丢 doing</span></div>
         <div class="line"><span class="b">▸</span><span><b>roleplay</b>：全量回滚；敏感 / roleplay 内容不进真实记忆；动作只由主 AI 自己的维护层驱动</span></div>

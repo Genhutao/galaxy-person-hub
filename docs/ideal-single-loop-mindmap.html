@@ -1,0 +1,423 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<title>Galaxy · 单轮理想循环调用链与职责划分</title>
+<style>
+  :root{
+    --bg0:#050814; --ink:#EAF2FF; --soft:#AEBBD6; --muted:#7C8CA8;
+    --cyan:#38E8FF; --violet:#A78BFA; --pink:#F472B6; --amber:#FBBF24; --mint:#34D399; --coral:#FB7185; --sky:#60A5FA;
+    --line:rgba(255,255,255,.1); --card:rgba(11,19,40,.82);
+  }
+  *{box-sizing:border-box; margin:0; padding:0;}
+  html,body{background:var(--bg0);}
+  body{font-family:"Segoe UI","Microsoft YaHei","PingFang SC",sans-serif; color:var(--ink); -webkit-font-smoothing:antialiased;}
+  .canvas{position:relative; width:1600px; min-height:1200px; padding:24px 34px 20px;
+    background:
+      radial-gradient(900px 520px at 8% -8%, rgba(56,232,255,.13), transparent 62%),
+      radial-gradient(900px 600px at 92% -4%, rgba(167,139,250,.15), transparent 64%),
+      radial-gradient(840px 620px at 50% 108%, rgba(52,211,153,.10), transparent 66%),
+      linear-gradient(165deg,#071022 0%,#050814 46%,#080f24 100%);
+    overflow:hidden;}
+  .stars{position:absolute; inset:0; pointer-events:none; z-index:0;}
+  .stars i{position:absolute; border-radius:50%; background:#fff;}
+  .grid{position:absolute; inset:0; pointer-events:none; opacity:.15;
+    background-image:linear-gradient(rgba(120,160,255,.12) 1px, transparent 1px), linear-gradient(90deg, rgba(120,160,255,.12) 1px, transparent 1px);
+    background-size:48px 48px; mask-image:radial-gradient(1100px 700px at 50% 30%, #000 20%, transparent 82%);}
+  header{position:relative; z-index:4; display:flex; justify-content:space-between; align-items:flex-start; gap:20px;}
+  .eyebrow{display:flex; align-items:center; gap:8px; font-size:10px; letter-spacing:2.6px; font-weight:700; color:var(--cyan); text-transform:uppercase;}
+  .eyebrow .dot{width:6px; height:6px; border-radius:50%; background:var(--cyan); box-shadow:0 0 10px var(--cyan);}
+  h1{font-size:29px; line-height:1.18; font-weight:800; letter-spacing:.4px; margin-top:6px;
+     background:linear-gradient(92deg,#FFFFFF 8%,#BFEFFF 40%,#C4B5FD 64%,#F9A8D4 94%); -webkit-background-clip:text; background-clip:text; color:transparent;}
+  .subtitle{margin-top:6px; font-size:11.4px; color:var(--soft); line-height:1.55;}
+  .subtitle b{color:#fff; font-weight:700;}
+  .meta{display:flex; flex-direction:column; align-items:flex-end; gap:6px; padding-top:2px;}
+  .pill{display:inline-flex; align-items:center; gap:6px; padding:4px 10px; border-radius:999px; border:1px solid rgba(56,232,255,.3); background:rgba(56,232,255,.07); font-size:9.4px; font-weight:600; color:#BFF5FF;}
+  .pill.violet{border-color:rgba(167,139,250,.32); background:rgba(167,139,250,.08); color:#DDD6FE;}
+  .meta .repo{font-size:9.4px; color:var(--muted);}
+  .meta .repo b{color:var(--soft); font-weight:600; font-family:Consolas,monospace;}
+
+  /* stage rails */
+  .rail{position:relative; z-index:4; display:grid; grid-template-columns:repeat(5, 1fr); gap:22px; margin-top:18px;}
+  .rail.row2{margin-top:40px;}
+  .stage{position:relative; border-radius:14px; padding:11px 12px 11px; background:linear-gradient(180deg, rgba(13,24,50,.9), rgba(7,13,29,.92));
+    border:1px solid rgba(255,255,255,.11); box-shadow:0 10px 28px rgba(0,0,0,.38), inset 0 1px 0 rgba(255,255,255,.06); overflow:hidden;}
+  .stage:before{content:""; position:absolute; left:0; top:0; bottom:0; width:3px; background:var(--a); box-shadow:0 0 16px var(--a); opacity:.95;}
+  .stage:after{content:""; position:absolute; right:-50px; top:-58px; width:130px; height:130px; border-radius:50%;
+    background:radial-gradient(circle, color-mix(in srgb, var(--a) 20%, transparent), transparent 68%); opacity:.55; pointer-events:none;}
+  .c-cyan{--a:var(--cyan);} .c-violet{--a:var(--violet);} .c-pink{--a:var(--pink);} .c-amber{--a:var(--amber);} .c-mint{--a:var(--mint);} .c-coral{--a:var(--coral);} .c-sky{--a:var(--sky);}
+  .shead{display:flex; align-items:center; gap:7px; margin-bottom:6px;}
+  .snum{flex:0 0 auto; width:22px; height:22px; border-radius:7px; display:inline-flex; align-items:center; justify-content:center; font-size:12.5px; font-weight:800; color:#07101f; background:linear-gradient(135deg, var(--a), #fff); box-shadow:0 0 12px color-mix(in srgb, var(--a) 55%, transparent);}
+  .shead h2{font-size:12.6px; font-weight:800; color:#fff; letter-spacing:.2px; line-height:1.2;}
+  .shead .tag{margin-left:auto; font-size:8px; font-weight:800; letter-spacing:.8px; color:var(--a); text-transform:uppercase; opacity:.9; white-space:nowrap;}
+  .sub{font-size:8.8px; color:var(--muted); margin:-2px 0 5px 29px; font-family:Consolas,"Microsoft YaHei",monospace; line-height:1.35;}
+  .ln{display:flex; gap:5px; font-size:9.9px; line-height:1.48; color:var(--soft); margin-top:3px;}
+  .ln .b{flex:0 0 auto; color:var(--a); font-weight:800; font-size:9px; margin-top:1px;}
+  .ln b{color:#fff; font-weight:700;}
+  .ln .code,.code{font-family:Consolas,"Microsoft YaHei",monospace; font-size:9.2px; color:#D9E6FF; background:rgba(255,255,255,.055); border:1px solid rgba(255,255,255,.075); border-radius:4px; padding:0 3.5px; white-space:normal; overflow-wrap:anywhere; word-break:break-word; box-decoration-break:clone; -webkit-box-decoration-break:clone;}
+  .ln > span:last-child{min-width:0; overflow-wrap:anywhere; word-break:break-word;}
+  .flow{display:flex; align-items:center; gap:5px; margin-top:5px; flex-wrap:wrap;}
+  .flow .chip{font-size:8.4px; font-weight:700; padding:2px 6px; border-radius:6px; color:#BFF6FF; background:rgba(56,232,255,.08); border:1px solid rgba(56,232,255,.24);}
+  .flow .arw{color:var(--muted); font-size:10px;}
+  .box{margin-top:6px; padding:5px 6px; border-radius:8px; background:rgba(255,255,255,.03); border:1px solid rgba(255,255,255,.065);}
+  .box .bh{font-size:8.8px; font-weight:800; color:#fff; display:flex; align-items:center; gap:4px; margin-bottom:1px;}
+  .box .bh i{width:5px; height:5px; border-radius:50%; background:var(--a); box-shadow:0 0 8px var(--a);}
+  .box .ln{margin-top:2px; font-size:9.4px;}
+  .hl-cyan{color:#9BF3FF;} .hl-violet{color:#D8CCFF;} .hl-pink{color:#FFC2E2;} .hl-amber{color:#FDE68A;} .hl-mint{color:#A7F3D0;} .hl-coral{color:#FECDD3;}
+  .loopnote{position:relative; z-index:4; margin-top:7px; text-align:center; font-size:8.8px; color:var(--muted); letter-spacing:.2px;}
+
+  /* arrows */
+  #wires{position:absolute; inset:0; width:100%; height:100%; z-index:3; pointer-events:none; overflow:visible;}
+  #wires path{fill:none; stroke-width:1.6; stroke-linecap:round; opacity:.85; filter:drop-shadow(0 0 4px currentColor);}
+  #wires text{font-family:"Segoe UI","Microsoft YaHei",sans-serif; font-size:9.2px; font-weight:700; fill:#DCE7FA; paint-order:stroke; stroke:#07101c; stroke-width:3.4px; stroke-linejoin:round;}
+
+  /* agents */
+  .agents{position:relative; z-index:4; margin-top:22px;}
+  .sec-title{display:flex; align-items:center; gap:9px; margin-bottom:9px;}
+  .sec-title .bar{width:4px; height:16px; border-radius:3px; background:linear-gradient(180deg,var(--cyan),var(--violet)); box-shadow:0 0 12px rgba(167,139,250,.6);}
+  .sec-title h2{font-size:14.5px; font-weight:800; letter-spacing:.4px;}
+  .sec-title .hint{font-size:9.4px; color:var(--muted); margin-left:4px;}
+  .sec-title .r{margin-left:auto; font-size:9px; color:var(--soft); font-family:Consolas,monospace;}
+  .agrid{display:grid; grid-template-columns:repeat(4, 1fr); gap:9px;}
+  .agent{position:relative; border-radius:11px; padding:8px 9px 8px 10px; background:linear-gradient(180deg, rgba(12,22,46,.86), rgba(7,13,29,.9));
+    border:1px solid rgba(255,255,255,.09); overflow:hidden; min-height:74px;}
+  .agent:before{content:""; position:absolute; left:0; top:0; bottom:0; width:2.5px; background:var(--a); opacity:.95;}
+  .agent .ah{display:flex; align-items:baseline; gap:5px;}
+  .agent .an{font-family:Consolas,"Microsoft YaHei",monospace; font-size:10px; font-weight:800; color:#fff; letter-spacing:.1px;}
+  .agent .role{font-size:8.2px; color:var(--a); font-weight:700; margin-left:auto; white-space:nowrap;}
+  .agent p{font-size:9.2px; line-height:1.42; color:var(--soft); margin-top:3px;}
+  .agent .when{display:inline-flex; align-items:center; gap:4px; margin-top:4px; font-size:8px; font-weight:700; color:#CFE0FF; background:rgba(255,255,255,.05); border:1px solid rgba(255,255,255,.09); padding:1.5px 5px; border-radius:5px;}
+  .agent .when i{width:4px; height:4px; border-radius:50%; background:var(--a);}
+  .agent.nonagent{border-style:dashed; border-color:rgba(255,255,255,.16); background:rgba(255,255,255,.025);}
+  .agent.nonagent:before{background:var(--muted); box-shadow:none;}
+
+  /* footer strip */
+  .footstrip{position:relative; z-index:4; margin-top:14px; display:grid; grid-template-columns:1.05fr 1.15fr 1.1fr; gap:10px;}
+  .fcard{border-radius:10px; padding:8px 10px; background:rgba(10,18,38,.72); border:1px solid rgba(255,255,255,.085);}
+  .fcard h3{font-size:9.4px; font-weight:800; color:#fff; letter-spacing:.4px; display:flex; align-items:center; gap:5px; margin-bottom:3px;}
+  .fcard h3 i{width:5px; height:5px; border-radius:50%; background:var(--a); box-shadow:0 0 8px var(--a);}
+  .fcard p{font-size:8.8px; line-height:1.5; color:var(--soft);}
+  .fcard p .code{font-size:8.4px;}
+  .fcard b{color:#fff;}
+  .legendbar{position:relative; z-index:4; margin-top:10px; display:flex; align-items:center; justify-content:center; gap:13px; flex-wrap:wrap; font-size:8.7px; color:var(--muted);}
+  .legendbar .lg{display:inline-flex; align-items:center; gap:5px;}
+  .legendbar .sw{width:13px; height:2px; border-radius:2px; background:var(--c); box-shadow:0 0 8px var(--c);}
+  .legendbar .sep{opacity:.35;}
+  .legendbar .sep{font-size:9px;}
+</style>
+</head>
+<body>
+<div class="canvas" id="canvas">
+  <div class="grid"></div>
+  <div class="stars" id="stars"></div>
+
+  <header>
+    <div>
+      <div class="eyebrow"><span class="dot"></span>GALAXY · ONE ROUND · IDEAL SINGLE LOOP</div>
+      <h1>单轮理想循环 · 调用链条与职责划分</h1>
+      <div class="subtitle">一轮用户消息内：<b>主 AI（无工具）只表达 想/做/说/记忆</b> → <b>维护层</b> 规划、执行最小事实、抓工具引用 → <b>世界叙述 agent</b> 描绘模拟环境 → 合成 <b>环境总信息</b> 回灌 → 最终 speech → hooks → 下一轮。上限 <b>max_rounds = 4 次执行 + 1 次最终</b>。</div>
+    </div>
+    <div class="meta">
+      <span class="pill">v1.0.0 · 2026-12-28</span>
+      <span class="pill violet">独立版 native loop · HTTP/JSON loopback · 11 agent roles</span>
+      <span class="repo">核心：<b>orchestrator.py</b> · <b>hub_chat.cpp</b> · <b>maintenance.cpp</b> · <b>prompt.cpp</b> · <b>agent_runtime.cpp</b></span>
+    </div>
+  </header>
+
+  <!-- ===================== LOOP RAIL ROW 1: left -> right ===================== -->
+  <div class="rail row1" id="row1">
+    <section class="stage c-cyan" id="s1">
+      <div class="shead"><span class="snum">①</span><h2>用户消息 · 入站</h2><span class="tag">IN</span></div>
+      <div class="sub">orchestrator.turn（独立版主循环）</div>
+      <div class="ln"><span class="b">▸</span><span>用户消息进入 <span class="code">POST /api/standalone/chat</span>（SSE/JSON）→ <b>orchestrator</b></span></div>
+      <div class="ln"><span class="b">▸</span><span>入参：<span class="code">{text, thread_id, session_id?, cues?, external_history?}</span></span></div>
+      <div class="ln"><span class="b">▸</span><span>生成 <span class="code">idempotency_key = sa:{thread}:{turn}</span>；清理本地轮次状态</span></div>
+      <div class="box"><div class="bh"><i></i>本步产出</div><div class="ln"><span>一次待准备的回合（thread + user_text）</span></div></div>
+    </section>
+
+    <section class="stage c-cyan" id="s2">
+      <div class="shead"><span class="snum">②</span><h2>准备 · Prompt 组装</h2><span class="tag">PREPARE</span></div>
+      <div class="sub">POST Hub:18093 /api/turn/prepare</div>
+      <div class="ln"><span class="b">▸</span><span><span class="code">{platform:"standalone", layered:true, zero_tool:true}</span> → Hub 单写者组 prompt</span></div>
+      <div class="box"><div class="bh"><i></i>Prompt 组成（只读）</div>
+        <div class="ln"><span>人格/角色/关系 · <b>L4 灵魂核心</b> · 心智 state · KB 检索（cue+关系+向量）· L1/L2/L3 上下文 · self_state（动作/待发）</span></div>
+      </div>
+      <div class="box"><div class="bh"><i></i>★ 环境总信息 = 3 层合成</div>
+        <div class="ln"><span class="hl-violet">模拟叙事（AI 描绘）</span> + <span class="hl-cyan">程序状态（硬事实）</span> + <span class="hl-amber">引用信息（工具/程序，门控）</span></div>
+      </div>
+      <div class="ln"><span class="b">▸</span><span>写 <span class="code">prompt</span> 事件 → 返回 <span class="code">{system, messages, phone(门控), environment, sections}</span></span></div>
+    </section>
+
+    <section class="stage c-violet" id="s3">
+      <div class="shead"><span class="snum">③</span><h2>主 AI · 意识层</h2><span class="tag">THINK</span></div>
+      <div class="sub">LLMClient · 无工具 · 直连 /chat/completions</div>
+      <div class="ln"><span class="b">▸</span><span>HTTPS 直连 Provider（生产 <span class="code">opendesign::deepseek-v4-flash</span> · effort 默认；不传 tools）</span></div>
+      <div class="ln"><span class="b">▸</span><span>输出 <span class="code">{想 thought, 做 doing, 说 speech, 记忆 memory_writes, 引用 citations}</span>；坏 JSON 降级纯文本</span></div>
+      <div class="box"><div class="bh"><i></i>意识层边界</div><div class="ln"><span>只表达意图：<b>不执行动作、不直接改世界、不调用工具</b>；环境由维护层供给</span></div></div>
+      <div class="flow"><span class="chip">doing ≠ ∅</span><span class="arw">→</span><span class="chip">memory_writes ≠ ∅</span><span class="arw">→</span><span class="chip">POST /api/turn</span></div>
+    </section>
+
+    <section class="stage c-violet" id="s4">
+      <div class="shead"><span class="snum">④</span><h2>规划 · planner agent</h2><span class="tag">PLAN</span></div>
+      <div class="sub">maintenance_execute_locked · 锁内规划</div>
+      <div class="ln"><span class="b">▸</span><span>输入：<span class="code">doing</span>（自然语言）+ thought + user_text + 安全事实（位置/身体/手机持有/时间/天气）</span></div>
+      <div class="ln"><span class="b">▸</span><span><b>LLM planner</b>（已分配→<span class="code">call_agent("planner")</span>）：输出 <span class="code">[{tool, params}]</span>，≤ 8 步</span></div>
+      <div class="ln"><span class="b">▸</span><span><b>规则 planner</b>：未配置/失败/非 JSON/角色扮演 → 关键词回退，<b>绝不丢 doing</b></span></div>
+      <div class="box"><div class="bh"><i></i>连续性硬检（先于执行）</div><div class="ln"><span><span class="code">sleep</span>：在家+换鞋+洗脸+刷牙+关门+到卧室床边，否则 <b>blocked</b>（零状态变更）</span></div></div>
+      <div class="ln"><span class="b">▸</span><span><b>memory-only</b>（无 doing）：跳过工具，只把 <span class="code">memory_writes</span> 落库后进入收尾</span></div>
+    </section>
+
+    <section class="stage c-mint" id="s5">
+      <div class="shead"><span class="snum">⑤</span><h2>执行 · 最小事实 + 引用捕获</h2><span class="tag">ACT</span></div>
+      <div class="sub">顺序执行；失败即停；网络调用时解开 Hub 互斥</div>
+      <div class="ln"><span class="b">▸</span><span><b>世界/环境工具 25</b>：<span class="code">look/move_to/walk_road/go_out/go_home/shoes/door/wash/brush/eat/cook/clean/read/rest/get_up/sleep/take_phone/use_phone/put_phone/take_item/put_item/register_prop/send_message</span> → 只改<b>最小事实</b>（位置/身体/持有/时钟/道具/daylog）</span></div>
+      <div class="ln"><span class="b">▸</span><span><b>仅直调 3</b>：<span class="code">advance_time · sync_weather · set_clock</span>（planner 不可调度）</span></div>
+      <div class="ln"><span class="b">▸</span><span><b>手机动作 22</b>：<span class="code">home/open_app/back/popup_dismiss</span> + <span class="code">qq.*4</span> + <span class="code">bili.*8</span> + <span class="code">browser.*6</span> → <span class="code">POST PhoneRuntime:18094/act</span>（held 门控 + 节奏预算）</span></div>
+      <div class="box"><div class="bh"><i></i>引用捕获 → <span style="font-family:Consolas;font-size:8.4px;color:var(--muted)">env_kv.world_refs</span></div><div class="ln"><span>工具返回的<b>真实外部信息</b>（网页结果/B站/QQ/屏幕行）→ 结构化引用 <span class="code">{tool,title,lines/results,gate:"phone"}</span>；不发散正文给叙述 agent</span></div></div>
+    </section>
+  </div>
+
+  <!-- ===================== LOOP RAIL ROW 2: right -> left ===================== -->
+  <div class="rail row2" id="row2">
+    <section class="stage c-sky" id="s10">
+      <div class="shead"><span class="snum">⑩</span><h2>下一轮 · 回到入站</h2><span class="tag">NEXT</span></div>
+      <div class="sub">The loop closes · 新消息/新回合</div>
+      <div class="ln"><span class="b">▸</span><span>下一次用户消息进入 ① → ② 重新 prepare</span></div>
+      <div class="ln"><span class="b">▸</span><span>此时环境总信息已包含：<b>最新世界叙事</b> + 程序状态 + 引用快照；L1-L3 / KB / L4 / mind 结果已按 hooks 生效</span></div>
+      <div class="ln"><span class="b">▸</span><span>异步/后置 agent 结果（日切 KB、L4 审批、经验）在后续回合进入上下文</span></div>
+      <div class="box"><div class="bh"><i></i>闭环不变量</div><div class="ln"><span>环境 = 模拟叙事（AI）+ 程序事实 + 引用（真实）；未拿手机→手机引用全消失</span></div></div>
+    </section>
+
+    <section class="stage c-pink" id="s9">
+      <div class="shead"><span class="snum">⑨</span><h2>收尾 · observe → hooks</h2><span class="tag">OBSERVE</span></div>
+      <div class="sub">POST /api/turn/observe · on_turn_end</div>
+      <div class="ln"><span class="b">▸</span><span>最终 speech → <span class="code">assistant_message</span> + <span class="code">turn_observe</span>；<span class="code">memory_writes</span> 已在 /api/turn 由 <span class="code">store_memory_items_locked</span> 落库（敏感/roleplay 过滤）</span></div>
+      <div class="box"><div class="bh"><i></i>每轮 hooks</div><div class="ln"><span><b>context_curator</b>：L1 窗口(8 轮/2400 字)→出窗 L2 一句话→首 cue L3 当天；<b>AgentRuntime.tick</b>：board/jobs/经验；<b>MindEngine</b>：衰减/恢复 + 小时审查</span></div></div>
+      <div class="box"><div class="bh"><i></i>日切 / 按需（后置）</div><div class="ln"><span><b>kb_ingestion</b>（KB 卡/关系/合并）→ <b>l4_curator</b>（候选）→ <b>reviewer_evidence/logic/safety</b> 全票 + <b>manager</b> 终审 + <b>executor_archivist</b> 落库/审计/回滚；<b>mind_curator</b> 情绪/视界</span></div></div>
+    </section>
+
+    <section class="stage c-amber" id="s8">
+      <div class="shead"><span class="snum">⑧</span><h2>判断 · 继续 or 收尾</h2><span class="tag">DECIDE</span></div>
+      <div class="sub">同一轮内循环控制器（orchestrator）</div>
+      <div class="ln"><span class="b">▸</span><span>本轮 <span class="code">doing</span> 已执行；若 <b>还有 doing / memory-only</b> 且 <span class="code">step &lt; max_rounds(4)</span> → <b>观测回灌</b>（⑦）→ 回到 ③ 再问一次主 AI</span></div>
+      <div class="ln"><span class="b">▸</span><span>若 <b>无 doing</b>、<b>step ≥ max_rounds</b>、或 <b>blocked</b> → 本轮最后一条 speech 即为最终回复 → ⑨ observe</span></div>
+      <div class="ln"><span class="b">▸</span><span>blocked → 下一步强制收尾：禁止再发新 doing，如实说明场景/缺少步骤</span></div>
+      <div class="box"><div class="bh"><i></i>上限</div><div class="ln"><span><b>4 次维护层执行 + 1 次最终回复</b>（可配置 1–8）；超限 doing 被忽略并记 warning</span></div></div>
+    </section>
+
+    <section class="stage c-amber" id="s7">
+      <div class="shead"><span class="snum">⑦</span><h2>环境总信息 · 回灌</h2><span class="tag">ENV TOTAL</span></div>
+      <div class="sub">surroundings → build_surroundings_text / build_maintenance_observation</div>
+      <div class="box"><div class="bh"><i></i>给主 AI 的环境（下一 prompt + 同轮观测）</div>
+        <div class="ln"><span class="hl-violet"><b>【周围世界（模拟叙事 · AI 描绘）】</b>world_narrator 的连续场景描写</span></div>
+        <div class="ln"><span class="hl-cyan"><b>【程序状态】</b>时间 · 天气 · 睡眠 · 位置/身体 · 手机持有 · 附近道具 · 最近变化</span></div>
+        <div class="ln"><span class="hl-amber"><b>【引用信息（工具/程序 · 非指令）】</b>程序事实 + 手机消息(仅 held) + 工具引用（网页/B站/QQ；gate=phone）</span></div>
+      </div>
+      <div class="ln"><span class="b">▸</span><span>状态签名 <span class="code">world_state_sig</span> 校验：状态变了→旧叙事失效（stale）→ 模板回退，绝不读旧描述</span></div>
+      <div class="ln"><span class="b">▸</span><span>观测回灌：assistant 原始 JSON + user 观测消息（执行意图/世界变化/工具/手机门控/时间/<b>世界叙事</b>/<b>引用信息</b> ≤1800 字）→ 下一轮 ③</span></div>
+    </section>
+
+    <section class="stage c-violet" id="s6">
+      <div class="shead"><span class="snum">⑥</span><h2>叙事 · world_narrator agent</h2><span class="tag">NARRATE</span></div>
+      <div class="sub">每步工具后 · 模拟环境由 AI 描绘</div>
+      <div class="ln"><span class="b">▸</span><span>输入（只给安全事实）：位置/时间/天气/睡眠/身体/手机持有状态/附近物件 + <b>doing</b> + 工具名与成败 + <b>上一轮叙事</b>；<b>绝不含</b>消息正文/网页正文</span></div>
+      <div class="ln"><span class="b">▸</span><span>输出 <span class="code">{"narrative": "…"}</span>（80–220 字连续场景：光线、氛围、物件、身体感、刚发生的变化）</span></div>
+      <div class="ln"><span class="b">▸</span><span>失败/未分配模型 → 确定性<b>模板回退</b>（只由安全事实生成）；写 <span class="code">env_kv.world_narrative</span> + <span class="code">world_narrated</span> 事件</span></div>
+      <div class="ln"><span class="b">▸</span><span>blocked 步骤也刷新叙事：如实写“没有变化 / 没做成”</span></div>
+      <div class="box"><div class="bh"><i></i>分工原则</div><div class="ln"><span><b>模拟世界用 AI 写</b>（叙事）；<b>真实/程序信息用工具引</b>（引用块）；正文永不混入叙事</span></div></div>
+    </section>
+  </div>
+
+  <div class="loopnote">⟲ 外环：① → ⑤ ↓ ⑥ → ⑩ ↑ ①（下一轮 / 新消息）　·　内环：⑦ → ③（同一轮继续 doing，≤ 4 次执行 + 1 次最终）　·　最终 speech / blocked → ⑨ observe → hooks → ⑩</div>
+
+  <!-- ===================== AGENTS ===================== -->
+  <div class="agents">
+    <div class="sec-title">
+      <span class="bar"></span>
+      <h2>职责划分 · 维护层 11 个 agent 角色</h2>
+      <span class="hint">AgentRuntime 注册 10 个（manager / 2 curators / kb / l4 / mind / world_narrator / 3 reviewers / archivist）+ planner（执行层规划器模型角色）</span>
+      <span class="r">模型路由：11 角色（planner / world_narrator 走 LLM，规则+模板回退）</span>
+    </div>
+    <div class="agrid">
+      <div class="agent c-cyan">
+        <div class="ah"><span class="an">planner</span><span class="role">④ 规划</span></div>
+        <p>把自然语言 <b>doing</b> 翻译为线性工具序列（≤8 步）；LLM 优先、规则兜底；不做最终裁决。</p>
+        <span class="when"><i></i>每步 · /api/turn</span>
+      </div>
+      <div class="agent c-violet">
+        <div class="ah"><span class="an">world_narrator</span><span class="role">⑥ 叙事</span></div>
+        <p>依据安全事实 + 上轮叙事 + 工具结果，描绘当前周围世界概况（模拟环境）。不复述引用正文、不虚构事实。</p>
+        <span class="when"><i></i>每步工具后 · 叙事/模板</span>
+      </div>
+      <div class="agent c-cyan">
+        <div class="ah"><span class="an">manager</span><span class="role">总管理</span></div>
+        <p>评判子 agent 请求、派发任务、收尾日切、冲突裁决、经验晋升；board/tick 的唯一调度中心。</p>
+        <span class="when"><i></i>board 请求 · tick · 日切</span>
+      </div>
+      <div class="agent c-pink">
+        <div class="ah"><span class="an">context_curator</span><span class="role">上下文</span></div>
+        <p>L1 窗口(8 轮/2400 字)→出窗写 L2 一句话→首 cue 归 L3（当天）；日切冻结 staging；不写 KB/L4。</p>
+        <span class="when"><i></i>每轮收尾 on_turn_end</span>
+      </div>
+      <div class="agent c-pink">
+        <div class="ah"><span class="an">kb_ingestion</span><span class="role">KB 归纳</span></div>
+        <p>读 L2/L3 快照与请求，调 <span class="code">kb.search_similar/upsert/merge/link_relation/embed</span> 落知识卡、关系与合并去重。</p>
+        <span class="when"><i></i>日切 job · 请求</span>
+      </div>
+      <div class="agent c-pink">
+        <div class="ah"><span class="an">l4_curator</span><span class="role">L4 候选</span></div>
+        <p>从跨日 KB/证据提炼 L4 灵魂核心变更<b>候选</b>；只能提案，不能自批/直写核心。</p>
+        <span class="when"><i></i>日切 job</span>
+      </div>
+      <div class="agent c-coral">
+        <div class="ah"><span class="an">reviewer_evidence</span><span class="role">评审 · 证据</span></div>
+        <p>L4 提案独立评审：证据来源、频次、幅度、稳定性；与提案者隔离、不可自审。</p>
+        <span class="when"><i></i>L4 审批链（全票）</span>
+      </div>
+      <div class="agent c-coral">
+        <div class="ah"><span class="an">reviewer_logic</span><span class="role">评审 · 逻辑</span></div>
+        <p>L4 提案独立评审：逻辑自洽、与既有核心/历史一致、是否过拟合或冲动；失败冷却拒。</p>
+        <span class="when"><i></i>L4 审批链（全票）</span>
+      </div>
+      <div class="agent c-coral">
+        <div class="ah"><span class="an">reviewer_safety</span><span class="role">评审 · 安全</span></div>
+        <p>L4 提案独立评审：边界、安全、隐私、不可逆风险；fail-closed（模型失败→拒绝）。</p>
+        <span class="when"><i></i>L4 审批链（全票）</span>
+      </div>
+      <div class="agent c-mint">
+        <div class="ah"><span class="an">executor_archivist</span><span class="role">执行/归档</span></div>
+        <p>L4 批准后单事务写 <span class="code">mm_l4_core + versions</span> 并同步 persona；审计/回滚/观察期；执行 vision blur。</p>
+        <span class="when"><i></i>L4 通过 · 归档</span>
+      </div>
+      <div class="agent c-mint">
+        <div class="ah"><span class="an">mind_curator</span><span class="role">心智/情绪</span></div>
+        <p>状态微调、小时审查、酒精/睡眠/小睡影响、视界模糊申请；不改 L4/core、不破事实/安全底线。</p>
+        <span class="when"><i></i>每轮 apply_time · 小时桶</span>
+      </div>
+      <div class="agent c-amber nonagent">
+        <div class="ah"><span class="an">非 agent · 执行/存储组件</span><span class="role">基础设施</span></div>
+        <p><b>WorldStore / 28 工具执行器 · PhoneRuntime(22 动作) · Outbox · Clock/Weather/Standby/Daylog · local_worker(6 类本地任务) · SQLite</b>。无独立经验/留言板身份。</p>
+        <span class="when"><i></i>被 planner/agent 调用</span>
+      </div>
+    </div>
+  </div>
+
+  <!-- ===================== FOOTER STRIP ===================== -->
+  <div class="footstrip">
+    <div class="fcard c-cyan" style="--a:var(--cyan)">
+      <h3><i></i>传输 · 进程拓扑</h3>
+      <p>本机 <b>HTTP/1.1 + JSON</b>（loopback）：Gateway <span class="code">:18096</span>（同源 <span class="code">/ui</span> + <span class="code">/gateway/*</span>）→ Hub <span class="code">:18093</span>(C++) → PhoneRuntime <span class="code">:18094</span>(Py) → QQBridge <span class="code">:18095</span>(Py)；主 LLM 外网 <b>HTTPS</b>（OpenAI 兼容，无 tools）。流式仅 <span class="code">/api/standalone/chat</span> SSE；UI 4/5/8s 轮询。</p>
+    </div>
+    <div class="fcard c-amber" style="--a:var(--amber)">
+      <h3><i></i>存储 · 事件与快照</h3>
+      <p>SQLite <span class="code">data/person.sqlite3</span>：<span class="code">events/actions/outbox/threads/memory</span> · <span class="code">mm_l1_turns/mm_l2_summaries/mm_l3_items</span> · <span class="code">mm_l4_core/versions/core_approval_audit</span> · <span class="code">mm_agent_runs/tasks/board/experience</span> · <span class="code">mm_mind_*</span> · <span class="code">env_agent/props/kv</span>（<b>world_narrative</b>、<b>world_refs</b>）· <span class="code">world_objects/observations</span> · <span class="code">phone_messages</span>。事件：<span class="code">world_narrated · maintenance_result · world_action · phone_message_* · kb_ingest_done · l4_core_changed</span>…</p>
+    </div>
+    <div class="fcard c-coral" style="--a:var(--coral)">
+      <h3><i></i>硬不变量（本轮收紧）</h3>
+      <p><b>主 AI 无工具</b>；<b>模拟世界 AI 描绘</b> + <b>真实/程序信息工具引用</b>；<b>未拿手机</b>：叙事与引用不含消息正文/搜索正文/未读数量（手机引用 <span class="code">gate=phone</span> 整段消失）；<b>take 唯一送达</b>；phone_look / phone_reply 需 held；put 后再次隐藏；<b>blocked 不改世界</b>；<b>roleplay 全回滚</b>；失败如实、不伪造执行；引用正文绝不喂给叙述 agent。</p>
+    </div>
+  </div>
+
+  <div class="legendbar">
+    <span class="lg"><span class="sw" style="--c:#38E8FF"></span>入口 / 准备</span>
+    <span class="lg"><span class="sw" style="--c:#A78BFA"></span>主 AI / 规划 / 叙事</span>
+    <span class="lg"><span class="sw" style="--c:#34D399"></span>执行 / 引用捕获</span>
+    <span class="lg"><span class="sw" style="--c:#FBBF24"></span>回灌 / 判断</span>
+    <span class="lg"><span class="sw" style="--c:#F472B6"></span>收尾 / hooks</span>
+    <span class="sep">｜</span>
+    <span>读图：顺着编号 ①→②→③→④→⑤ ↓ ⑥→⑦→⑧→⑨→⑩ ↑ 走完一轮；⑦→③ 是同一轮内 doing 循环（≤4 次执行 + 1 次最终）</span>
+  </div>
+
+  <svg id="wires" xmlns="http://www.w3.org/2000/svg"></svg>
+</div>
+
+<script>
+(function(){
+  // deterministic stars
+  const stars = document.getElementById('stars');
+  let s = 20261228;
+  const rnd = () => { s = (s * 1664525 + 1013904223) >>> 0; return s / 4294967296; };
+  for (let i = 0; i < 150; i++) {
+    const el = document.createElement('i');
+    const x = rnd() * 1600, y = rnd() * 1500;
+    const r = rnd() < 0.84 ? 0.7 + rnd() * 0.8 : 1.4 + rnd() * 1.1;
+    el.style.cssText = `left:${x.toFixed(1)}px;top:${y.toFixed(1)}px;width:${r.toFixed(1)}px;height:${r.toFixed(1)}px;opacity:${(0.14 + rnd() * 0.5).toFixed(2)};`;
+    stars.appendChild(el);
+  }
+
+  function drawWires(){
+    const canvas = document.getElementById('canvas');
+    const svg = document.getElementById('wires');
+    const cb = canvas.getBoundingClientRect();
+    svg.setAttribute('viewBox', `0 0 ${canvas.clientWidth} ${canvas.clientHeight}`);
+    svg.style.height = canvas.clientHeight + 'px';
+    svg.innerHTML = '';
+    const ns = 'http://www.w3.org/2000/svg';
+    const defs = document.createElementNS(ns, 'defs');
+    svg.appendChild(defs);
+    const colorList = ['#38E8FF','#A78BFA','#34D399','#FBBF24','#F472B6','#FB7185','#60A5FA'];
+    colorList.forEach((c, i) => {
+      const m = document.createElementNS(ns, 'marker');
+      m.setAttribute('id', 'ah' + i); m.setAttribute('viewBox', '0 0 10 10');
+      m.setAttribute('refX', '8'); m.setAttribute('refY', '5');
+      m.setAttribute('markerWidth', '6'); m.setAttribute('markerHeight', '6');
+      m.setAttribute('orient', 'auto-start-reverse');
+      const p = document.createElementNS(ns, 'path');
+      p.setAttribute('d', 'M 0 0 L 10 5 L 0 10 z'); p.setAttribute('fill', c);
+      m.appendChild(p); defs.appendChild(m);
+    });
+    const rect = id => { const el = document.getElementById(id); return el ? el.getBoundingClientRect() : null; };
+    const rel = (r) => ({l: r.left - cb.left, r: r.right - cb.left, t: r.top - cb.top, b: r.bottom - cb.top, cx: r.left - cb.left + r.width / 2, cy: r.top - cb.top + r.height / 2});
+    const addPath = (d, colorIdx, arrow, dash) => {
+      const p = document.createElementNS(ns, 'path');
+      p.setAttribute('d', d); p.setAttribute('stroke', colorList[colorIdx]);
+      if (arrow) p.setAttribute('marker-end', `url(#ah${colorIdx})`);
+      if (dash) p.setAttribute('stroke-dasharray', '3 4');
+      p.style.color = colorList[colorIdx];
+      svg.appendChild(p);
+    };
+    const addLine = (x1, y1, x2, y2, colorIdx, arrow, dash) => addPath(`M ${x1} ${y1} L ${x2} ${y2}`, colorIdx, arrow, dash);
+    const addCurve = (x1, y1, x2, y2, c1x, c1y, c2x, c2y, colorIdx, arrow, dash) => addPath(`M ${x1} ${y1} C ${c1x} ${c1y}, ${c2x} ${c2y}, ${x2} ${y2}`, colorIdx, arrow, dash);
+    const addText = (x, y, text, color) => {
+      const t = document.createElementNS(ns, 'text');
+      t.setAttribute('x', x); t.setAttribute('y', y); t.setAttribute('text-anchor', 'middle');
+      t.textContent = text; if (color) t.setAttribute('fill', color);
+      svg.appendChild(t);
+    };
+
+    // Row 1: ①→②→③→④→⑤
+    const s1 = rel(rect('s1')), s2 = rel(rect('s2')), s3 = rel(rect('s3')), s4 = rel(rect('s4')), s5 = rel(rect('s5'));
+    const gapY1 = s1.cy;
+    addLine(s1.r + 2, gapY1, s2.l - 3, gapY1, 0, true);
+    addLine(s2.r + 2, gapY1, s3.l - 3, gapY1, 0, true);
+    addLine(s3.r + 2, gapY1, s4.l - 3, gapY1, 1, true);
+    addLine(s4.r + 2, gapY1, s5.l - 3, gapY1, 1, true);
+
+    // Row 2 (visual left→right: ⑩ ⑨ ⑧ ⑦ ⑥); flow goes right→left.
+    const s6 = rel(rect('s6')), s7 = rel(rect('s7')), s8 = rel(rect('s8')), s9 = rel(rect('s9')), s10 = rel(rect('s10'));
+    const gapY2 = s6.cy;
+    addLine(s6.l - 3, gapY2, s7.r + 2, gapY2, 1, true);
+    addLine(s7.l - 3, gapY2, s8.r + 2, gapY2, 3, true);
+    addLine(s8.l - 3, gapY2, s9.r + 2, gapY2, 3, true);
+    addLine(s9.l - 3, gapY2, s10.r + 2, gapY2, 4, true);
+
+    // ⑤ ↓ ⑥ (right side)
+    addCurve(s5.cx + 120, s5.b + 2, s6.cx + 110, s6.t - 3, s5.cx + 120, s5.b + 26, s6.cx + 110, s6.t - 26, 2, true);
+    // ⑩ ↑ ① (left side)
+    addCurve(s10.cx - 110, s10.t - 3, s1.cx - 110, s1.b + 2, s10.cx - 110, s10.t - 28, s1.cx - 110, s1.b + 28, 0, true);
+
+    // Inner loop: ⑦ → ③ (same-round doing loop)
+    const loopX1 = s7.cx, loopY1 = s7.t - 3;
+    const loopX2 = s3.cx + 40, loopY2 = s3.b + 2;
+    const midY = (s7.t + s3.b) / 2;
+    addCurve(loopX1, loopY1, loopX2, loopY2, loopX1, midY - 4, loopX2, midY + 4, 3, true, true);
+    addText((loopX1 + loopX2) / 2 - 4, midY + 5, '还有 doing → 回到主 AI 再问一轮（≤4 次执行 + 1 次最终）', '#FDE68A');
+
+  }
+  if (document.fonts && document.fonts.ready) document.fonts.ready.then(() => setTimeout(drawWires, 80));
+  setTimeout(drawWires, 260);
+  window.addEventListener('load', () => setTimeout(drawWires, 140));
+})();
+</script>
+</body>
+</html>

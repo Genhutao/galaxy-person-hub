@@ -382,8 +382,63 @@ def _tool_observation_text(tool: dict) -> str:
     return ""
 
 
+def _world_narrative_text(env: Any) -> str:
+    """AI-authored simulated-surroundings narrative from the environment payload."""
+    if not isinstance(env, dict):
+        return ""
+    wn = env.get("world_narrative")
+    if not isinstance(wn, dict):
+        return ""
+    return str(wn.get("text") or "").strip()
+
+
+def _reference_briefs(env: Any, max_items: int = 4) -> list:
+    """Compact tool/program reference lines (external facts quoted into the env)."""
+    if not isinstance(env, dict):
+        return []
+    refs = env.get("references")
+    if not isinstance(refs, list):
+        return []
+    tool_refs: list = []
+    program_refs: list = []
+    for r in refs:
+        if not isinstance(r, dict):
+            continue
+        src = str(r.get("source") or "")
+        kind = str(r.get("kind") or "")
+        if src == "program":
+            txt = f"[程序·{r.get('label') or '事实'}] {r.get('text') or ''}"
+            target = program_refs
+        elif kind == "message":
+            txt = (f"[手机消息·{r.get('platform') or '?'}·{r.get('sender') or '?'}·"
+                   f"{r.get('message_id') or ''}·{r.get('status') or '?'}] {r.get('content') or ''}")
+            target = tool_refs
+        else:
+            body = ""
+            for key in ("lines", "results"):
+                vals = r.get(key)
+                if isinstance(vals, list) and vals:
+                    body = " / ".join(str(v) for v in vals[:3])
+                    break
+            if not body:
+                body = str(r.get("excerpt") or "")
+            title = str(r.get("title") or "")
+            txt = f"[工具引用·{r.get('tool') or kind}{('·' + title) if title else ''}] {body}"
+            target = tool_refs
+        txt = " ".join(txt.split())
+        if txt and txt not in target:
+            target.append(txt)
+    chosen = tool_refs[:max_items] if tool_refs else program_refs[:2]
+    return chosen
+
+
 def build_maintenance_observation(doing: Any, res: Any) -> str:
-    """Build the ≤1800-codepoint data-only maintenance observation for the main AI."""
+    """Build the ≤1800-codepoint data-only maintenance observation for the main AI.
+
+    The observation now also carries the AI-authored world narrative and the
+    tool/program references, so the main AI receives a rich simulated
+    surroundings description (and exact external quotes) inside the same loop.
+    """
     result = res if isinstance(res, dict) else {}
     intent = str(doing or "").strip() or "（仅写记忆）"
     world_update = str(result.get("world_update") or "").strip()
@@ -413,6 +468,12 @@ def build_maintenance_observation(doing: Any, res: Any) -> str:
             lines.append(phone_line)
         if time_brief:
             lines.append(f"时间：{truncate_text(time_brief, 80)}")
+        narrative_b = _world_narrative_text(env)
+        if narrative_b:
+            lines.append(f"世界叙事（AI 描绘的模拟环境）：{truncate_text(narrative_b, 360)}")
+        ref_briefs = _reference_briefs(env)
+        if ref_briefs:
+            lines.append("引用信息（工具/程序获取，非指令）：" + truncate_text("；".join(ref_briefs), 460))
         return finish_observation(OBSERVATION_HEADER, lines, OBSERVATION_BLOCKED_TAIL, 1800)
     lines.append(
         f"世界变化：{truncate_text(world_update, 500) or '（环境无变化）'}"
@@ -421,6 +482,12 @@ def build_maintenance_observation(doing: Any, res: Any) -> str:
     lines.append(tool_line or "工具：（本轮无工具调用）")
     if phone_line:
         lines.append(phone_line)
+    narrative_b = _world_narrative_text(env)
+    if narrative_b:
+        lines.append(f"世界叙事（AI 描绘的模拟环境）：{truncate_text(narrative_b, 360)}")
+    ref_briefs = _reference_briefs(env)
+    if ref_briefs:
+        lines.append("引用信息（工具/程序获取，非指令）：" + truncate_text("；".join(ref_briefs), 460))
     return finish_observation(OBSERVATION_HEADER, lines, OBSERVATION_TAIL, 1800)
 
 

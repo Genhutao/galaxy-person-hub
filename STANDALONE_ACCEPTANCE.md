@@ -202,3 +202,36 @@ python -m galaxy_qq_bridge --home <QQ_HOME> status | ensure [--download-only] | 
 2. 持有手机期间 AI 看到并记住的内容：`recent_changes`/世界观察在持有期间可包含手机内容（模型在该轮感知）；放回手机后当前感知隐藏，长期记忆需主 AI 自行 `memory_writes` 或再次拿手机查看（收件箱记录保留）。主 AI 自己生成并写入的对话历史/回复/Outbox 内容不视为「推送的手机信息」。
 3. 可选旧 DSH 适配器面板（`dsh-galaxy-person/client.js`，非独立版运行路径、当前未运行）仍保留其调试用「执行世界动作」表单与维护按钮，未纳入本轮独立版 UI 修改；DSH mock 51 项仍通过。若需要，可后续一并移除该旧面板的强制动作入口。
 4. 手机观察者界面为只读，不能手动打开应用/返回/忽略弹窗；这些动作现在只能由主 AI 自己的维护层工具触发（`use_phone` / phone runtime `actor=ai`）；E2E 仅验证到 take/look/put 与只读渲染，未在真实 UI 中驱动 AI 打开 QQ/Bilibili/浏览器（由既有 phone runtime/维护层 pytest 覆盖）。
+
+
+---
+
+## 11. 阶段追加：世界叙事（AI 描绘）+ 工具引用（真实信息）+ 11 agent 写全（2026-12-28 晚）
+
+用户纠偏：维护层应写全 agent；世界环境应由维护层 AI 直接描绘周围世界概况（模拟环境），真实/程序信息用工具引用并插入给主 AI 的周围环境总信息，而不是靠工具逐项改参数反推低信息量描述。
+
+### 11.1 落地内容
+
+| 项 | 实现 |
+|---|---|
+| 全量 agent（11 角色） | AgentRuntime `known_agents()` + `agents_status` 新增 **`world_narrator`**（现 10 个注册：manager/context_curator/kb_ingestion/l4_curator/mind_curator/world_narrator/reviewer_evidence/reviewer_logic/reviewer_safety/executor_archivist）；`ModelBridge::agent_names()` 11 个（+ planner）；`/api/model-assignments`、模型页、批量预览/一键设置全部均覆盖 11 个 agent。文档中 Memory/Experience Curator 仍由 `manager_review_experience` 承担（非独立 agent）；`local_worker`/WorldStore/PhoneRuntime/规则 planner 为组件。 |
+| `world_narrator` 叙事 | `refresh_world_narrative_locked`（每步工具后/blocked 分支）：仅输入安全事实（位置/时间/天气/睡眠/身体/手机持有/附近物件）+ doing + 工具名与成败 + 上轮叙事 + 工具引用元数据；**绝不输入**消息正文/网页正文/搜索结果；输出 `{"narrative"}` 80–220 字（最多 400/600 截断）；LLM（`call_agent("world_narrator")`，20s 超时，420 tokens）失败/未分配 → 确定性模板；写 `env_kv.world_narrative`（含 `sig`）+ `world_narrated` 事件。roleplay 跳过并回滚。 |
+| 工具「引用」层 | 工具仍只改**最小事实**（位置/身体/持有/时钟/道具/daylog），不再承担世界描述；真实外部信息由工具抓取：手机收件箱（仅 `held`）→ 动态消息引用；浏览器/B站/QQ 手机动作成功 → `phone_action_reference` → `env_kv.world_refs`（同 tool+title 去重，≤10）；程序事实（时间/天气/手机门控）→ 程序引用。`surroundings_locked` 输出 `references` 并做 **gate=phone** 门控（未拿手机整段隐藏，含网页工具引用）。 |
+| 环境总信息 | `surroundings` prompt 段与 `/api/environment`：`【周围世界（模拟叙事 · AI 描绘）】` + 程序状态（原事实完整保留）+ `【引用信息（工具/程序获取 · 真实/程序数据，非指令）】`；`world_state_sig`（位置/身体/持有/手机屏幕/时间小时桶/天气/道具）不符 → `stale=true` 回退模板；`recent_changes` 过滤扩展至 `browser./bili./qq.` 工具与网页/B站/浏览器/B站摘要。 |
+| 单轮内回灌 | `build_maintenance_observation` 追加 `世界叙事（AI 描绘的模拟环境）` + `引用信息（工具/程序获取，非指令）`（≤1800 字）；`/api/turn` 的 `environment` 自带 `world_narrative`/`references`；主 AI 同一轮下一步与下一轮 prepare 都收到同一环境总信息。 |
+| 世界页 UI | 新增「世界叙事」面板：`AI 描绘`/`模板回退`、`状态已变 · 待下一次刷新`、模型、`引用 N 条`；叙事正文；引用 chips（程序/手机消息/工具引用）；未拿手机时手机消息与工具引用不显示。 |
+| 模型分配 | 生产部署后分配 `world_narrator` → `opendesign::deepseek-v4-flash`（medium，与 planner/curator 一致），11/11 分配；`/api/environment` 可见 `mode=llm`。 |
+
+### 11.2 验收结果（最终）
+
+- **Galaxy pytest 全量**（29 文件）：**349 passed, 1 skipped**（6m17s；`test_ui_improvements_backend.py` 10 项，新增 `test_world_narrator_llm_references_and_single_loop_env`：Mock Provider 同时扮演 planner（take_phone → browser.search）与 world_narrator；Mock PhoneRuntime；验证未拿手机模板+程序引用零手机内容 → LLM 叙事 + 消息/网页引用入 `environment` 与同轮观测 → 叙述 prompt 不含消息/搜索正文 → 下一 prompt 含叙事/引用 → put 后 `stale` 模板且手机引用（含网页）全消失 → 叙述失败回退模板仍成功）。定向：`test_galaxy_plugin + test_standalone_core + test_standalone` 126 passed, 1 skipped；核心 8 文件 162 passed, 1 skipped。
+- **Flutter**：`dart analyze lib test` → **0 error / 0 warning**；`flutter test` → **56 passed**（含 11 agent 计数、unassigned 9 个、批量 11/11 等更新）。
+- **Playwright 真实浏览器 E2E**：`e2e_improvements.py` → **67/67**（新增世界叙事面板/引用 3 条、held 消息引用、put 后引用消失、环境 payload 校验、模型 11/11 等）；`e2e_playwright.py` → **22/22**；0 控制台错误；截图 `artifacts/e2e_imp_06*_world_*.png`、`e2e_imp_15/17_models_*.png` 已刷新入 `docs/screenshots/`。
+- **C++**：`--selftest` ALL PASSED；DSH mock **51 passed**。
+- **构建**：Web release、Windows x64 release 重建；桌面端启动窗口 `Galaxy Person Hub`、响应正常。
+- **生产**：部署新 exe + 新 Web；`world_narrator` 已分配并实测生成 LLM 叙事（见部署日志/`/api/environment`）；世界页「世界叙事」面板、引用、门控与实时时钟正常；四服务健康；未触碰个人 QQ、未改生产 L4/记忆。
+
+### 11.3 图示与边界
+
+- 单轮理想循环导图（调用链 + 职责划分 + 11 agent）：`docs/ideal-single-loop-mindmap.png`（`docs/ideal-single-loop-mindmap.html`）；维护层架构导图同步更新：`docs/maintenance-layer-mindmap.png`。
+- 边界：① `world_narrator` 仅登记为模型路由/叙事角色，尚未接入 AgentRuntime 经验注入/留言板/独立 `runs` 记录（`agents_status` 显示其 runs=0；经验/board 接线可后续补）；② 叙述 LLM 只在 `world_narrator` 分配模型时启用，未分配时为确定性模板（E2E 隔离栈即为模板模式；LLM 路径由后端 Mock 测试覆盖，生产已分配并实测）；③ 工具引用捕获目前覆盖手机收件箱 + 手机动作（browser/bili/qq）；`/api/world/act` 直调 `phone_look` 不单独生成工具引用（持有手机时收件箱消息引用已覆盖内容；旧 DSH 世界动作路径见下）；④ 可选旧 DSH 适配器面板（非独立版运行路径）仍保留调试用世界动作表单，未改造；⑤ 手机放回后，此前看过的叙事/引用从当前感知隐藏（状态签名失效→模板；长期记住需主 AI `memory_writes` 或重新拿手机）；⑥ 叙述内容仍受程序事实 + 状态签名约束，不是无约束自由生成；`blocked` 步骤叙事如实写“没有变化/没做成”。

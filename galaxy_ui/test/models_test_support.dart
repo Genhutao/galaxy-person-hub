@@ -14,6 +14,7 @@ const List<String> kTestAgentNames = <String>[
   'kb_ingestion',
   'l4_curator',
   'mind_curator',
+  'world_narrator',
   'reviewer_evidence',
   'reviewer_logic',
   'reviewer_safety',

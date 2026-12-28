@@ -5,7 +5,7 @@ Verifies, in a real browser against the isolated Hub/QQ-bridge stack:
   2. World clock shows live real time + 手动设定 + "同步现实时间" button
   3. Models: provider editor (no safety env declaration, direct write-only API key
      with mask, "扫描模型" via a local mock /models endpoint), and the
-     "一键设置全部" dialog applying model + reasoning effort to main + 10 agents
+     "一键设置全部" dialog applying model + reasoning effort to main + 11 agents
   4. QQ bridge page: safety-constraint texts removed, installer list rendered
      under 安装包就绪 (seeded fake installers), install stays pending while QQ runs
 
@@ -330,6 +330,21 @@ def run_world_time(pg: Page, res: Results):
               t["date"] == today_sh() and "实时时间" in txt and t["date"] in txt and "同步现实时间" in txt,
               f"date={t['date']} len={len(txt)}")
 
+    # ---- world narrative (AI-painted simulation) + program/tool references ------
+    txt_panel = wait_sem(pg, ["世界叙事", "模板回退", "程序·时间", "程序·天气", "程序·手机"], timeout=16)
+    res.check("world page shows 世界叙事 panel = AI/模板叙事 + 程序状态 + 工具引用（发送给主 AI 的环境总信息）",
+              "世界叙事" in txt_panel and "模板回退" in txt_panel and "周围世界总信息" in txt_panel
+              and "程序·时间" in txt_panel and "程序·天气" in txt_panel and "程序·手机" in txt_panel
+              and "不在手上" in txt_panel and ("引用 3 条" in txt_panel),
+              f"len={len(txt_panel)}")
+    env0 = api_get("/api/environment")
+    wn0 = env0.get("world_narrative") or {}
+    res.check("environment payload carries world_narrative + references (unheld: no phone content)",
+              wn0.get("mode") == "template" and str(wn0.get("text", "")).startswith("你此刻在房间")
+              and isinstance(env0.get("references"), list) and len(env0["references"]) == 3
+              and not any(r.get("kind") == "message" for r in env0["references"]),
+              f"wn={str(wn0)[:80]} refs={len(env0.get('references', []))}")
+
     # ---- no forced AI actions; phone is a read-only observer view ---------------
     forced_buttons = []
     for label in ["环顾四周", "拿起手机", "放回书桌"]:
@@ -370,8 +385,10 @@ def run_world_time(pg: Page, res: Results):
               str(take.get("observation", ""))[:100])
 
     code, ctx1 = hub_post("/api/context", {"text": "看看手机", "thread_id": "thr_e2e_gate"})
-    res.check("held phone: AI prompt now exposes delivered message content",
-              code == 200 and secret in ctx1.get("system", ""), f"len={len(ctx1.get('system', ''))}")
+    held_wn = str((ctx1.get("environment", {}).get("world_narrative") or {}).get("text", ""))
+    res.check("held phone: AI prompt exposes delivered message content + narrative marks phone in hand",
+              code == 200 and secret in ctx1.get("system", "") and "手机正拿在手上" in held_wn,
+              f"len={len(ctx1.get('system', ''))} wn={held_wn[:40]}")
 
     # UI reload while phone is held: read-only held screen, still no action buttons.
     pg.reload(wait_until="load")
@@ -382,8 +399,13 @@ def run_world_time(pg: Page, res: Results):
     held_forced = []
     for label in ["环顾四周", "拿起手机", "放回书桌"]:
         held_forced += find(pg, label, ["button"])
+    txt_held = wait_sem(pg, ["AI 手持中", "只读观察", "手机消息 ·"], timeout=16)
     res.check("held phone renders read-only phone screen (AI 手持中) with no forced buttons",
               "AI 手持中" in txt_held and not held_forced, f"len={len(txt_held)} buttons={[b['label'] for b in held_forced]}")
+    res.check("held phone: message references are quoted into 世界叙事 panel (with content)",
+              "手机消息 ·" in txt_held and "新到的龙井" in txt_held
+              and any(r.get("kind") == "message" for r in (api_get("/api/environment").get("references") or [])),
+              f"len={len(txt_held)}")
     shot(pg, "imp_06b_world_phone_held")
 
     code, look1 = hub_post("/api/world/act", {"intent": "phone_look", "target": "phone"})
@@ -413,6 +435,9 @@ def run_world_time(pg: Page, res: Results):
     txt_back = wait_sem(pg, ["AI 尚未拿起手机", "未拿手机 · 内容不会推送给 AI"], timeout=16)
     res.check("world UI returns to the locked desk screen after the phone is put back",
               "AI 尚未拿起手机" in txt_back and "未拿手机 · 内容不会推送给 AI" in txt_back, f"len={len(txt_back)}")
+    res.check("after put: 世界叙事 panel falls back to template and drops all phone-sourced references",
+              "手机消息 ·" not in txt_back and "程序·手机" in txt_back and "不在手上" in txt_back,
+              f"len={len(txt_back)}")
     shot(pg, "imp_06c_world_phone_back")
 
     # Pin the clock manually via API, reload, and verify the UI shows 手动设定.
@@ -504,7 +529,7 @@ def run_models(pg: Page, res: Results, mock: ModelsMock):
     txt = wait_sem(pg, ["一键设置全部模型", "思考强度"])
     res.check("bulk dialog explains scope + effort",
               "选择模型" in txt and "思考强度" in txt and "应用范围" in txt
-              and "全部：主模型 + 10 个代理" in txt and "仅未指定的代理" in txt, f"len={len(txt)}")
+              and "全部：主模型 + 11 个代理" in txt and "仅未指定的代理" in txt, f"len={len(txt)}")
     shot(pg, "imp_15_bulk_dialog")
 
     click(pg, 725, 424, wait=900)  # model dropdown
@@ -514,7 +539,7 @@ def run_models(pg: Page, res: Results, mock: ModelsMock):
     res.check("pick reasoning effort high", click_text(pg, "high", roles=["menuitem"], wait=900))
     txt = sem_text(pg)
     res.check("bulk preview shows 11 targets + key + high",
-              "主模型 + 10 个代理" in txt and "opendesign::deepseek-v4-flash" in txt and "high" in txt, f"len={len(txt)}")
+              "主模型 + 11 个代理" in txt and "opendesign::deepseek-v4-flash" in txt and "high" in txt, f"len={len(txt)}")
     shot(pg, "imp_16_bulk_ready")
 
     # Apply is a custom-painted button without semantics node; derive from 取消.
@@ -527,15 +552,15 @@ def run_models(pg: Page, res: Results, mock: ModelsMock):
     ok_agents = all(
         a["agents"][n].get("provider") == "opendesign" and a["agents"][n].get("model") == "deepseek-v4-flash"
         and a["agents"][n].get("reasoning_effort") == "high" for n in names)
-    res.check("bulk apply writes main + all 10 agents (model + high effort)",
-              ok_main and ok_agents and len(names) == 10,
+    res.check("bulk apply writes main + all 11 agents (model + high effort)",
+              ok_main and ok_agents and len(names) == 11,
               f"main={a['main']} agents={ {n: (a['agents'][n].get('model'), a['agents'][n].get('reasoning_effort')) for n in names[:3]} }")
     res.check("all agents marked explicitly assigned", all(ma["explicit_agents"].get(n) is True for n in names),
               str(ma.get("explicit_agents")))
     pg.wait_for_timeout(1400)
     txt = sem_text(pg)
-    res.check("models page reflects bulk result (10 / 10, main = opendesign::deepseek-v4-flash)",
-              "10 / 10" in txt and "opendesign::deepseek-v4-flash" in txt and "high" in txt, f"len={len(txt)}")
+    res.check("models page reflects bulk result (11 / 11, main = opendesign::deepseek-v4-flash)",
+              "11 / 11" in txt and "opendesign::deepseek-v4-flash" in txt and "high" in txt, f"len={len(txt)}")
     shot(pg, "imp_17_models_applied")
 
 
