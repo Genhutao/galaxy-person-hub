@@ -304,6 +304,7 @@ python -m galaxy_qq_bridge --home <QQ_HOME> status | ensure [--download-only] | 
 - **后端单测**：`tests/test_qq_isolated.py` **23 passed**（新增一键全流程、NeroNet 自动安装、Node 缺失、换号冲突、残留登录态不误判、去候选窗口、OneBot 隔离路由用例）；`tests/test_qq_bridge.py` **57 passed**（兼容回归全绿）。
 - **Flutter**：`dart analyze` 0 issues；`flutter test` **60/60 passed**（新增“已登录未桥接 → Hero 一键修复至已自动接入且无候选窗口/hwnd”用例）。
 - **桌面皮肤浏览器冒烟**：`desktop_smoke.py` **25/25**（含新增 QQ 页「无候选窗口/可能已登录文案且有一键接入」检查，0 控制台错误）。
+- **原深空 Web 隔离栈 E2E**：同步把 `e2e_playwright.py`、`e2e_improvements.py` 的旧「受控注入/安装包列表」QQ 断言更新为专属自动绑定契约（并保留安装安全门 API 测试），在独立隔离 E2E 栈（18193/18195/18196，假 `ping.exe` 源，`auto_bridge=false`）实测 `e2e_playwright.py` **24/24**、`e2e_improvements.py` **67/67** 全过；E2E 栈测完已停止，未触碰生产栈与真实 QQ。
 - **真实后端与 OneBot 实测**：
   - `GET /status` → `onebot.configured:true, probe:{reachable:true, online:true, authenticated:true, self_id:"3423343950"}`（修复前为 `onebot_token_missing`）；
   - `GET /onebot/status` → `online:true, authenticated:true, via:"isolated_auto", self_id:"3423343950"`；

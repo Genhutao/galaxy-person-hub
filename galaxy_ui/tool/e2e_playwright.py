@@ -43,6 +43,17 @@ def gateway_get(path: str):
         return json.loads(r.read().decode("utf-8"))
 
 
+def gateway_post(path: str, body: dict | None = None):
+    req = urllib.request.Request(
+        GATEWAY + path,
+        data=json.dumps(body or {}, ensure_ascii=False).encode("utf-8"),
+        headers={"Content-Type": "application/json; charset=utf-8", "X-Galaxy-Admin": "1"},
+        method="POST",
+    )
+    with urllib.request.urlopen(req, timeout=20) as r:
+        return json.loads(r.read().decode("utf-8"))
+
+
 def api_post(path: str, body: dict | None = None):
     req = urllib.request.Request(
         HUB + path,
@@ -301,14 +312,27 @@ def run_other_pages(pg: Page, res: Results):
     txt = pg.evaluate("() => document.body.innerText")
     res.check("world page shows room + simulated phone", "房间" in txt and "实时手机" in txt, f"len={len(txt)}")
 
-    # ---- QQ bridge -----------------------------------------------------------
-    click(pg, *SIDEBAR["qq"], wait=9000)
+    # ---- QQ bridge (dedicated isolated instance, zero candidate windows) ------
+    click(pg, *SIDEBAR["qq"], wait=6000)
     shot(pg, "29_qq_bridge")
     txt = pg.evaluate("() => document.body.innerText")
-    res.check("qq bridge page shows safe status", "9.9.20" in txt and "9.9.38" in txt and "NeroNet" in txt, f"len={len(txt)}")
-    # Probe inject safety dialog: scroll down to the control section and click 受控注入.
+    res.check("qq bridge page shows dedicated auto-bind UI with zero candidate windows",
+              "专属 QQ" in txt and "专属登录" in txt and "NeroNet" in txt and "OneBot" in txt
+              and "一键接入" in txt and "候选窗口" not in txt and "可能已登录" not in txt,
+              f"len={len(txt)}")
+    # One-click prepare on isolated E2E bridge (fake tiny source; real QQ never touched).
+    prep = gateway_post("/gateway/qq/qq/isolated/prepare", {})
+    res.check("dedicated isolated prepare accepted on isolated bridge",
+              isinstance(prep, dict) and prep.get("ok") is True, f"prep={str(prep)[:120]}")
+    pg.wait_for_timeout(3500)
+    st = gateway_get("/gateway/qq/qq/isolated/status")
+    res.check("dedicated isolated status ready after prepare (auto_bridge off in E2E)",
+              st.get("ok") is True and st.get("isolated", {}).get("prepared") is True
+              and st.get("isolated", {}).get("running") is False
+              and st.get("isolated", {}).get("auto_bridge") is False,
+              f"isolated={ {k: st.get('isolated', {}).get(k) for k in ('prepared','running','auto_bridge')} }")
     pg.mouse.move(800, 700)
-    pg.mouse.wheel(0, 1400)
+    pg.mouse.wheel(0, 900)
     pg.wait_for_timeout(900)
     shot(pg, "30_qq_bridge_scrolled")
     return txt

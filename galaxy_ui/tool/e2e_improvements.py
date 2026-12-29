@@ -566,18 +566,24 @@ def run_models(pg: Page, res: Results, mock: ModelsMock):
 
 def run_qq(pg: Page, res: Results):
     go(pg, "qq", wait=6000)
-    txt = wait_sem(pg, ["本地桥接 · 安装包、待命与受控注入", "安装包列表（2）", "QQ 运行中，请先退出 QQ"], timeout=30)
-    removed = ["仅管理独立桥接程序", "桥接安全约束", "native_facts", "安全待命只发送",
-               "不会注入、关闭或修改你的个人 QQ", "安装仅在 QQ 未运行时执行"]
-    res.check("QQ page renders with new compact subtitle",
-              "本地桥接 · 安装包、待命与受控注入" in txt and "9.9.20" in txt and "9.9.38" in txt and "NeroNet" in txt,
+    txt = wait_sem(pg, ["专属 QQ 运行总览", "NeroNet 桥", "OneBot"], timeout=30)
+    removed = ["候选窗口", "可能已登录", "仅管理独立桥接程序", "native_facts", "安全待命只发送",
+               "本地桥接 · 安装包、待命与受控注入"]
+    res.check("QQ page renders dedicated isolated auto-bind overview without candidate windows",
+              "专属 QQ" in txt and "专属登录" in txt and "NeroNet 桥" in txt and "OneBot" in txt
+              and ("一键接入" in txt or "已自动接入" in txt) and all(x not in txt for x in removed),
               f"len={len(txt)}")
-    res.check("redundant safety-constraint texts removed from QQ page",
+    res.check("redundant legacy candidate-window/inject texts removed from QQ page",
               all(x not in txt for x in removed), f"found={[x for x in removed if x in txt]}")
-    res.check("installer list rendered under 安装包就绪 (2 seeded packages)",
-              "安装包就绪" in txt and "安装包列表（2）" in txt and "QQ 9.9.33" in txt
-              and "QQ_9.9.38_260901_x64_01.exe" in txt, f"len={len(txt)}")
     shot(pg, "imp_18_qq_top")
+    prep_code, prep = gateway_post("/gateway/qq/qq/isolated/prepare", {})
+    res.check("isolated dedicated prepare ok on E2E fake source",
+              prep_code == 200 and isinstance(prep, dict) and prep.get("ok") is True, f"prep={str(prep)[:120]}")
+    pg.wait_for_timeout(2500)
+    ist = gateway_get("/gateway/qq/qq/isolated/status")
+    res.check("isolated dedicated status prepared and not running personal QQ",
+              ist.get("ok") is True and ist.get("isolated", {}).get("prepared") is True
+              and ist.get("isolated", {}).get("running") is False, f"ist={str(ist)[:180]}")
 
     inst = gateway_get("/gateway/qq/qq/installers")
     res.check("gateway /qq/installers returns 2 cached packages (current = 9.9.33)",
@@ -586,11 +592,7 @@ def run_qq(pg: Page, res: Results):
                   "QQ_9.9.33_260813_x64_01.exe", "QQ_9.9.38_260901_x64_01.exe"]
               and inst["installers"][0]["current"] is True and inst["installers"][0]["auth_ok"] is True,
               str([(x["id"], x.get("current"), x.get("auth_ok")) for x in inst.get("installers", [])]))
-    run_m = re.search(r"QQ 运行中 · (\d+) 个进程", txt)
-    pids = api_get("/api/state").get("qq", {})
-    res.check("QQ page shows running-QQ compact notice + disabled install",
-              run_m is not None and "QQ 运行中，请先退出 QQ" in txt and "安装" in txt,
-              f"match={run_m.group(0) if run_m else None} len={len(txt)}")
+    # UI now focuses on dedicated isolated QQ; cached installer packages are tested via bridge API below.
 
     # Scroll to the installer list for the screenshot.
     wheel(pg, 650, wait=900)
