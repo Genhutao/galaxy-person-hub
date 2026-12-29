@@ -49,9 +49,10 @@ NEW_ALLOW = {
     "docs/ideal-single-loop-mindmap.png",
     "docs/ideal-single-loop-mindmap.jpg",
     "galaxy_ui/tool/desktop_smoke.py",
+    "tests/test_qq_isolated.py",
 }
 # Directories whose new local files are auto-included (still filtered by EXCLUDE_*).
-NEW_DIRS = ("galaxy_ui/", "galaxy_standalone/", "galaxy_plugin/src/", "galaxy_plugin/scripts/", "galaxy_plugin/phone_runtime/", "dist/")
+NEW_DIRS = ("galaxy_ui/", "galaxy_standalone/", "galaxy_qq_bridge/", "galaxy_plugin/src/", "galaxy_plugin/scripts/", "galaxy_plugin/phone_runtime/", "dist/")
 
 
 def token() -> str:

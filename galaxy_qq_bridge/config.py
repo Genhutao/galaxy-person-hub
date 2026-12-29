@@ -45,6 +45,7 @@ def default_config(home: Path) -> Dict[str, Any]:
         "allow_port_conflict": False,
         "node_path": "",
         "neronet_dir": str(home / "neronet"),
+        "isolated_qq": {},
         "ingest_url": DEFAULT_INGEST_URL,
         "hub_url": DEFAULT_HUB_URL,
         "onebot_http_port": DEFAULT_ONEBOT_HTTP_PORT,

@@ -149,7 +149,7 @@ class _GradientButtonState extends State<GradientButton> {
                       Icon(
                         widget.icon,
                         size: 15.5,
-                        color: primary ? const Color(0xFF0A1512) : (enabled ? GColors.textSoft : GColors.muted),
+                        color: (primary && enabled) ? const Color(0xFF0A1512) : (enabled ? GColors.textSoft : GColors.muted),
                       ),
                       const SizedBox(width: 6),
                     ],
@@ -159,7 +159,7 @@ class _GradientButtonState extends State<GradientButton> {
                         fontSize: widget.compact ? 12 : 12.8,
                         fontWeight: FontWeight.w600,
                         letterSpacing: 0.1,
-                        color: primary ? const Color(0xFF0A1512) : (enabled ? GColors.text : GColors.muted),
+                        color: (primary && enabled) ? const Color(0xFF0A1512) : (enabled ? GColors.text : GColors.muted),
                       ),
                     ),
                   ],

@@ -122,6 +122,25 @@ def _seed_qq_home() -> None:
         "authenticode": {"ok": True, "verified": True, "status": "Valid", "subject": "Tencent"},
     }, ensure_ascii=False, indent=2), encoding="utf-8")
 
+    # Dedicated isolated-QQ flow: a tiny fake "official QQ" source so prepare /
+    # update / launch can be exercised in the E2E stack WITHOUT copying or
+    # starting the real QQ install (and without ever touching personal QQ).
+    # auto_bridge is off in E2E; production keeps it on.
+    fake_src = TMP / "fake-qq-source"
+    (fake_src / "versions" / "9.9.38-55539").mkdir(parents=True, exist_ok=True)
+    shutil.copy2(r"C:\Windows\System32\ping.exe", fake_src / "QQ.exe")
+    (fake_src / "versions" / "9.9.38-55539" / "QQNT.dll").write_bytes(b"fake-dll")
+    (fake_src / "versions" / "config.json").write_text(json.dumps({"curVersion": "9.9.38-55539"}), encoding="utf-8")
+    (QQ_HOME / "config.json").write_text(json.dumps({
+        "isolated_qq": {
+            "enabled": True,
+            "auto_bridge": False,
+            "source_qq_path": str(fake_src / "QQ.exe"),
+            "dir": str(QQ_HOME / "isolated"),
+            "launch_wait_sec": 0.2,
+        }
+    }, ensure_ascii=False, indent=2), encoding="utf-8")
+
 
 def start(seed: bool = False) -> None:
     if not HUB_EXE_SRC.exists():

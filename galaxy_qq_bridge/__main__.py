@@ -89,6 +89,21 @@ def build_parser() -> argparse.ArgumentParser:
     s = sub.add_parser("onebot-event", parents=[hp], help="接收并转发一条 OneBot 事件（JSON 文件或 stdin）")
     s.add_argument("--file", default=None, help="事件 JSON 文件；默认读 stdin")
     s.add_argument("--token", default=None, help="可选：事件令牌（写入 Authorization: Bearer <token>）")
+
+    sub.add_parser("isolated-status", parents=[hp], help="专属隔离 QQ 与自动桥接状态")
+    s = sub.add_parser("isolated-prepare", parents=[hp], help="复制官方 QQ 到专属隔离目录（不触碰主 QQ）")
+    s.add_argument("--force", action="store_true", help="即使已就绪也重新复制")
+    s.add_argument("--source", default=None, help="源 QQ.exe（默认官方安装/qq_path）")
+    s = sub.add_parser("isolated-launch", parents=[hp], help="启动专属 QQ 并弹出专属登录页（不自动登录主 QQ）")
+    s.add_argument("--source", default=None, help="源 QQ.exe（未准备时先复制）")
+    sub.add_parser("isolated-stop", parents=[hp], help="只停止专属 QQ 与本桥自有 NeroNet；不触碰主 QQ")
+    s = sub.add_parser("isolated-update", parents=[hp], help="从源安装同步专属 QQ 副本（可自动重启）")
+    s.add_argument("--force", action="store_true", help="强制重新同步")
+    s.add_argument("--source", default=None, help="源 QQ.exe")
+    s.add_argument("--relaunch", action="store_true", help="同步完成后重启专属 QQ")
+    s = sub.add_parser("isolated-qr", parents=[hp], help="截取专属 QQ 登录窗口二维码（仅专属进程窗口）")
+    s.add_argument("--out", default=None, help="把 PNG 保存到指定文件")
+    sub.add_parser("isolated-bridge-restart", parents=[hp], help="重置并重新自动桥接专属 QQ")
     return p
 
 
@@ -151,6 +166,7 @@ def _run_serve(home: Path, cfg: Dict[str, Any]) -> int:
         _print({"ok": False, "code": "bind_failed", "error": f"{type(e).__name__}: {redact_text(str(e), 140)}"})
         return 1
     actual_port = int(httpd.server_address[1])
+    service.start_background()  # isolated-QQ auto-bridge supervisor (no-op when disabled)
     print(f"[galaxy-qq-bridge] listening on http://{host}:{actual_port} home={home} (loopback only)", flush=True)
     try:
         httpd.serve_forever(poll_interval=0.25)
@@ -229,6 +245,23 @@ def _run_command(args: argparse.Namespace, service: BridgeService, home: Path) -
         res = service.start(body)
     elif cmd == "stop":
         res = service.stop({})
+    elif cmd == "isolated-status":
+        res = service.isolated_status()
+    elif cmd == "isolated-prepare":
+        res = service.isolated_prepare({"force": bool(args.force), "source": args.source})
+    elif cmd == "isolated-launch":
+        res = service.isolated_launch({"source": args.source})
+    elif cmd == "isolated-stop":
+        res = service.isolated_stop({})
+    elif cmd == "isolated-update":
+        res = service.isolated_update({"force": bool(args.force), "source": args.source,
+                                       "relaunch": bool(args.relaunch) if args.relaunch else None})
+    elif cmd == "isolated-qr":
+        res = service.isolated_qr()
+        if args.out and res.get("ok") and not res.get("no_qr"):
+            res = service.isolated.qr_save(args.out)
+    elif cmd == "isolated-bridge-restart":
+        res = service.isolated_bridge_restart({})
     elif cmd == "onebot-status":
         res = service.onebot_status()
     elif cmd == "open-qq":

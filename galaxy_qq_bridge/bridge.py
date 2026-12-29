@@ -15,6 +15,7 @@ from typing import Any, Dict, List, Optional, Tuple
 from . import __version__, win_qr
 from .compat import BridgeError, clip, post_raw, read_json, redact_text
 from .config import admin_key, ensure_home_dirs, is_loopback_host, onebot_post_token
+from .isolated import IsolatedQQManager, IsolatedSupervisor
 from .neronet_manager import NeroNetManager
 from .qq_manager import QQManager
 
@@ -81,6 +82,9 @@ class BridgeService:
         qq_manager: Optional[Any] = None,
         neronet_manager: Optional[Any] = None,
         win_qr_module: Optional[Any] = None,
+        isolated_manager: Optional[Any] = None,
+        isolated_neronet_manager: Optional[Any] = None,
+        isolated_supervisor: Optional[Any] = None,
     ):
         self.home = Path(home)
         self.config = config
@@ -88,6 +92,25 @@ class BridgeService:
         self.win_qr = win_qr_module or win_qr
         self.qq = qq_manager or QQManager(self.home, config)
         self.neronet = neronet_manager or NeroNetManager(self.home, config)
+        # Dedicated isolated QQ: own copy + profile; auto bridge uses a separate
+        # NeroNet data dir + deployment profile pinned to the dedicated QQ exe.
+        neronet_install = getattr(self.neronet, "install_dir", None) or (self.home / "neronet")
+        self.isolated = isolated_manager or IsolatedQQManager(
+            self.home, config, win_qr_module=self.win_qr, neronet_install_dir=neronet_install)
+        if isolated_neronet_manager is not None:
+            self.isolated_neronet = isolated_neronet_manager
+        else:
+            self.isolated_neronet = NeroNetManager(
+                self.home, config, install_dir=neronet_install,
+                data_dir=self.isolated.neronet_data_dir,
+                deployment_profile=self.isolated.deployment_profile_path,
+                state_dir=self.isolated.neronet_state_dir)
+        try:
+            self.isolated.neronet = self.isolated_neronet
+        except Exception:
+            pass
+        self.isolated_supervisor = isolated_supervisor or IsolatedSupervisor(
+            self.isolated, self.isolated_neronet, config)
         self.admin_key = admin_key(config)
         self.post_token = onebot_post_token(config)
         self.log_path = self.home / "logs" / "bridge.log"
@@ -142,9 +165,49 @@ class BridgeService:
     def health(self) -> Dict[str, Any]:
         return {"ok": True, "service": SERVICE, "version": __version__, "time": time.time()}
 
+    def isolated_summary(self) -> Dict[str, Any]:
+        try:
+            iso = self.isolated.status()
+        except Exception as e:
+            iso = {"enabled": False, "prepared": False, "preparing": False, "running": False,
+                   "logged_in": False, "account_uin": "", "auto_bridge": False,
+                   "last_error": f"{type(e).__name__}: {clip(str(e), 120)}"}
+        try:
+            bridge = self.isolated_supervisor.summary()
+        except Exception:
+            bridge = {"state": "stopped", "ready": False, "uin": "", "error": ""}
+        return {
+            "enabled": bool(iso.get("enabled", False)),
+            "prepared": bool(iso.get("prepared", False)),
+            "preparing": bool(iso.get("preparing", False)),
+            "running": bool(iso.get("running", False)),
+            "logged_in": bool(iso.get("logged_in", False)),
+            "account_uin": str(iso.get("account_uin") or ""),
+            "auto_bridge": bool(iso.get("auto_bridge", False)),
+            "bridge": bridge,
+        }
+
+    def _active_neronet(self) -> Any:
+        """NeroNet instance currently serving OneBot: isolated auto bridge when active.
+
+        The legacy manager keeps its own <neronet>/data; the isolated bridge uses
+        isolated/neronet-data. Once the dedicated QQ is bound/ready, all OneBot
+        status/calls/config must target that instance (phone outbox sends too).
+        """
+        try:
+            if getattr(self.isolated, "enabled", False):
+                sup = self.isolated_supervisor.summary()
+                owned = self.isolated_neronet.owned_summary()
+                binding = self.isolated_neronet.data_dir / "account-binding.json"
+                if sup.get("ready") or any(x.get("alive") for x in owned) or binding.exists():
+                    return self.isolated_neronet
+        except Exception:
+            pass
+        return self.neronet
+
     def status(self) -> Dict[str, Any]:
         qq = self.qq.status()
-        ner = self.neronet.status()
+        ner = self._active_neronet().status()
         return {
             "ok": True,
             "service": SERVICE,
@@ -159,13 +222,14 @@ class BridgeService:
                 "probe": ner.get("onebot_http"),
             },
             "forward": {"ingest_url": self.config.get("ingest_url", ""), "hub_url": self.config.get("hub_url", "")},
+            "isolated": self.isolated_summary(),
             "admin_key_required": bool(self.admin_key),
             "post_token_required": bool(self.post_token),
         }
 
     def compat_status(self) -> Dict[str, Any]:
         """Flat status for Phone Runtime /qq/status delegation (no tokens, no QR)."""
-        nst = self.neronet.status()
+        nst = self._active_neronet().status()
         qst = self.qq.status()
         merged = dict(nst)
         merged["ok"] = True
@@ -179,6 +243,7 @@ class BridgeService:
             "running": {"qq": bool(qst.get("running")), "bridge": bool(nst.get("bridge_running"))},
             "forward": {"ingest_url": self.config.get("ingest_url", ""), "hub_url": self.config.get("hub_url", "")},
         }
+        merged["isolated"] = self.isolated_summary()
         return merged
 
     # ------------------------------------------------------------------ ensure
@@ -315,6 +380,22 @@ class BridgeService:
             code = str(res.get("code") or "")
             if not code or code in ("no_login_window", "no_window"):
                 res["code"] = "qq_window_not_found"
+        # Dedicated isolated QQ owns login capture: legacy candidate-window lists
+        # (which include the 960x640 dedicated main window or personal QQ windows)
+        # are suppressed; when the dedicated instance is running, only its own
+        # login window is ever captured.
+        try:
+            if getattr(self.isolated, "enabled", False):
+                if hwnd is None and self.isolated.iso_processes():
+                    iso_res = self.isolated_qr()
+                    iso_res["via"] = "isolated_only"
+                    return iso_res
+                res.pop("candidate_windows", None)
+                res.pop("likely_logged_in", None)
+                if not res.get("ok"):
+                    res["message"] = "专属 QQ 登录窗口未就绪：请点「一键接入」启动专属 QQ，弹出的专属二维码会自动显示"
+        except Exception:
+            pass
         self.log_event("qr", {"ok": bool(res.get("ok")), "code": res.get("code", ""), "hwnd": res.get("hwnd"), "width": res.get("width"), "height": res.get("height")})
         return res
 
@@ -366,7 +447,7 @@ class BridgeService:
         if restart is not None and not isinstance(restart, bool):
             return {"ok": False, "code": "invalid_request", "error": "restart 必须是布尔值或省略"}
         best_effort = bool(body.get("best_effort", True))
-        res = self.neronet.configure_onebot(best_effort=best_effort, restart=restart)
+        res = self._active_neronet().configure_onebot(best_effort=best_effort, restart=restart)
         self.log_event("qq_configure", {"ok": bool(res.get("ok")), "code": res.get("code", ""), "onebot_configured": bool(res.get("onebot_configured"))})
         return res
 
@@ -380,6 +461,184 @@ class BridgeService:
             return res
         res = self.neronet.ensure_neronet(download_only=download_only)
         self.log_event("neronet_install", {"ok": bool(res.get("ok")), "code": res.get("code", ""), "action": res.get("action", ""), "background": False})
+        return res
+
+    # ------------------------------------------------------------------ isolated dedicated QQ
+    def start_background(self) -> None:
+        """Start the auto-bridge supervisor (called by serve; no-op if already running)."""
+        try:
+            self.isolated_supervisor.start()
+        except Exception:
+            pass
+
+    def isolated_status(self) -> Dict[str, Any]:
+        iso = self.isolated.status()
+        bridge = self.isolated_supervisor.summary()
+        return {"ok": True, "isolated": iso, "bridge": bridge}
+
+    def isolated_qr(self) -> Dict[str, Any]:
+        res = self.isolated.qr()
+        self.log_event("isolated_qr", {"ok": bool(res.get("ok")), "code": res.get("code", ""),
+                                        "hwnd": res.get("hwnd"), "width": res.get("width"), "height": res.get("height"),
+                                        "logged_in": bool(res.get("logged_in"))})
+        return res
+
+    def isolated_prepare(self, body: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
+        body = body or {}
+        source = body.get("source") if isinstance(body.get("source"), str) else None
+        res = self.isolated.prepare(force=body.get("force") is True, source=source)
+        self.log_event("isolated_prepare", {"ok": bool(res.get("ok")), "code": res.get("code", ""),
+                                            "started": bool(res.get("started")), "force": body.get("force") is True})
+        return res
+
+    def isolated_launch(self, body: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
+        body = body or {}
+        source = body.get("source") if isinstance(body.get("source"), str) else None
+        res = self.isolated.launch(source=source)
+        self.log_event("isolated_launch", {"ok": bool(res.get("ok")), "code": res.get("code", ""),
+                                           "launched": bool(res.get("launched")), "preparing": bool(res.get("preparing")),
+                                           "pids": len(res.get("pids") or []) if isinstance(res.get("pids"), list) else 0})
+        return res
+
+    def isolated_stop(self, body: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
+        qq_res = self.isolated.stop_qq()
+        try:
+            bridge_res = self.isolated_neronet.stop_bridge()
+        except Exception as e:
+            bridge_res = {"ok": False, "stopped": [], "error": f"{type(e).__name__}: {clip(str(e), 120)}"}
+        bridge = self.isolated_supervisor.summary()
+        self.log_event("isolated_stop", {"ok": bool(qq_res.get("ok")), "stopped_pids": len(qq_res.get("stopped") or []),
+                                         "bridge_stopped": len(bridge_res.get("stopped") or [])})
+        return {
+            "ok": bool(qq_res.get("ok")), "stopped_pids": qq_res.get("stopped", []),
+            "failed_pids": qq_res.get("failed", []), "remaining_pids": qq_res.get("remaining", []),
+            "bridge_stopped": bridge_res.get("stopped", []), "bridge_failed": bridge_res.get("failed", []),
+            "personal_untouched": True, "personal_count": qq_res.get("personal_count"),
+            "bridge": bridge,
+            "message": "已停止专属 QQ 与本桥自有 NeroNet；主 QQ 未被触碰" if (qq_res.get("stopped") or bridge_res.get("stopped")) else "专属 QQ 未运行；主 QQ 未被触碰",
+        }
+
+    def isolated_update(self, body: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
+        body = body or {}
+        source = body.get("source") if isinstance(body.get("source"), str) else None
+        relaunch = body.get("relaunch") if isinstance(body.get("relaunch"), bool) else None
+        res = self.isolated.update(force=body.get("force") is True, source=source, relaunch=relaunch)
+        self.log_event("isolated_update", {"ok": bool(res.get("ok")), "code": res.get("code", ""),
+                                           "started": bool(res.get("started")), "up_to_date": bool(res.get("up_to_date")),
+                                           "relaunch": bool(res.get("relaunch"))})
+        return res
+
+    def isolated_connect(self, body: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
+        """One-click auto access: dedicated QQ + auto account binding + NeroNet + OneBot.
+
+        - not running: launch dedicated copy (auto-prepare if needed) and show login page;
+          also pre-install NeroNet in background while the user scans the QR code.
+        - running, not logged in: ack folder dialog, keep dedicated QR page; pre-install NeroNet.
+        - logged in: ensure account binding + OneBot config + NeroNet bridge are live;
+          non-destructively retry/tick first and verify OneBot probe before reporting ready.
+        Never touches personal QQ; never uses a candidate window picker.
+        """
+        body = body or {}
+        source = body.get("source") if isinstance(body.get("source"), str) else None
+
+        def _preinstall() -> Dict[str, Any]:
+            fn = getattr(self.isolated_supervisor, "ensure_neronet_component", None)
+            if callable(fn):
+                try:
+                    return fn() or {}
+                except Exception as e:  # noqa: BLE001
+                    return {"ok": False, "error": f"{type(e).__name__}: {clip(str(e), 120)}"}
+            return {}
+
+        iso = self.isolated.status()
+        action = ""
+        detail: Dict[str, Any] = {}
+        ok = True
+        extra_code = ""
+        extra_error = ""
+        if not iso.get("running"):
+            detail = self.isolated.launch(source=source)
+            if not detail.get("ok"):
+                action = "launch_failed"
+                self.log_event("isolated_connect", {"ok": False, "action": action, "code": detail.get("code", "")})
+                return {"ok": False, "action": action, "code": detail.get("code", ""), "error": detail.get("error", ""),
+                        "message": detail.get("error") or "启动专属 QQ 失败", "launch": detail,
+                        "isolated": iso, "bridge": self.isolated_supervisor.summary()}
+            comp = _preinstall()
+            iso = self.isolated.status()
+            if detail.get("preparing") or iso.get("preparing"):
+                action = "preparing"
+            elif iso.get("logged_in"):
+                action = "bridging"
+            elif iso.get("login_window") or detail.get("launched") or detail.get("already_running"):
+                action = "awaiting_login"
+            else:
+                action = "launching"
+            detail["neronet_component"] = comp
+        elif not iso.get("logged_in"):
+            try:
+                self.isolated.ack_personal_folder_dialog()
+            except Exception:
+                pass
+            comp = _preinstall()
+            iso = self.isolated.status()
+            detail = {"neronet_component": comp}
+            action = "awaiting_login" if not iso.get("logged_in") else "bridging"
+        else:
+            action = "bridging"
+
+        if action == "bridging" and iso.get("logged_in"):
+            uin = str(iso.get("account_uin") or "")
+            if hasattr(self.isolated_supervisor, "retry_now"):
+                bridge_now = self.isolated_supervisor.retry_now()
+            else:
+                bridge_now = self.isolated_supervisor.tick()
+            if not isinstance(bridge_now, dict) or "state" not in bridge_now:
+                bridge_now = self.isolated_supervisor.summary()
+            if bridge_now.get("state") == "error" and str(bridge_now.get("code") or "") in ("account_mismatch", "node_missing"):
+                ok = False
+                action = "bridge_error"
+                extra_code = str(bridge_now.get("code") or "bridge_error")
+                extra_error = str(bridge_now.get("message") or bridge_now.get("error") or "自动桥接异常")
+            elif bridge_now.get("ready"):
+                probe: Dict[str, Any] = {}
+                try:
+                    probe = self.isolated_neronet.onebot_probe() or {}
+                except Exception:
+                    probe = {}
+                self_id = str(probe.get("self_id") or "")
+                onebot_ok = bool(probe.get("online") or (probe.get("reachable") and self_id)) and (not self_id or not uin or self_id == uin)
+                if onebot_ok:
+                    action = "ready"
+                    detail = {"bridge": bridge_now, "onebot": {"online": bool(probe.get("online")),
+                                                                     "authenticated": bool(probe.get("authenticated")),
+                                                                     "self_id": self_id}}
+                else:
+                    action = "bridging"
+                    detail = {"bridge": bridge_now}
+            else:
+                action = "bridging"
+                detail = {"bridge": bridge_now}
+        iso = self.isolated.status()
+        bridge = self.isolated_supervisor.summary()
+        msg = {
+            "preparing": "正在准备专属 QQ（复制安装），完成后自动弹出专属登录页；NeroNet 同步自动准备",
+            "launching": "专属 QQ 已启动，请在弹出的专属登录页扫码；登录后自动绑定并接入 OneBot + NeroNet",
+            "awaiting_login": "专属 QQ 登录页已打开，请扫码登录；登录后自动绑定账号并接入 OneBot + NeroNet",
+            "bridging": "专属 QQ 已登录，正在自动绑定账号并接入 OneBot + NeroNet…",
+            "ready": "专属 QQ 已自动绑定，OneBot + NeroNet 已就绪",
+            "bridge_error": extra_error or "自动桥接异常",
+            "launch_failed": "启动专属 QQ 失败",
+        }.get(action, "")
+        self.log_event("isolated_connect", {"ok": ok, "action": action, "logged_in": bool(iso.get("logged_in")),
+                                            "uin": iso.get("account_uin", ""), "bridge_state": bridge.get("state", "")})
+        return {"ok": ok, "action": action, "code": extra_code, "error": extra_error, "message": msg,
+                "login_window": iso.get("login_window"), "logged_in": bool(iso.get("logged_in")),
+                "account_uin": iso.get("account_uin", ""), "isolated": iso, "bridge": bridge, "detail": detail}
+
+    def isolated_bridge_restart(self, body: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
+        res = self.isolated_supervisor.restart_bridge()
+        self.log_event("isolated_bridge_restart", {"ok": bool(res.get("ok")), "state": str((res.get("bridge") or {}).get("state", ""))})
         return res
 
     # ------------------------------------------------------------------ OneBot
@@ -458,7 +717,7 @@ class BridgeService:
         except (TypeError, ValueError):
             timeout = 5.0
         timeout = max(0.1, min(30.0, timeout))
-        res = self.neronet.onebot_call(action, params, timeout=timeout)
+        res = self._active_neronet().onebot_call(action, params, timeout=timeout)
         if not isinstance(res, dict):
             res = {"ok": False, "status": "failed", "retcode": -1, "code": "onebot_failed", "error": "OneBot 返回格式异常"}
         res.setdefault("ok", bool(res.get("status") == "ok" and int(res.get("retcode", 0) or 0) == 0))
@@ -469,8 +728,9 @@ class BridgeService:
         return res
 
     def onebot_status(self) -> Dict[str, Any]:
+        nero = self._active_neronet()
         try:
-            probe = self.neronet.onebot_probe()
+            probe = nero.onebot_probe()
         except Exception as e:
             probe = {"reachable": False, "online": False, "authenticated": False, "code": "onebot_probe_failed",
                      "error": f"{type(e).__name__}: {clip(str(e), 120)}"}
@@ -479,11 +739,12 @@ class BridgeService:
         out: Dict[str, Any] = {
             "ok": True, "reachable": bool(probe.get("reachable")), "online": bool(probe.get("online")),
             "authenticated": bool(probe.get("authenticated")),
-            "http_port": getattr(self.neronet, "onebot_http_port", self.config.get("onebot_http_port")),
-            "ws_port": getattr(self.neronet, "onebot_ws_port", self.config.get("onebot_ws_port")),
-            "webui_port": getattr(self.neronet, "webui_port", self.config.get("webui_port")),
-            "configured": bool(probe.get("configured", getattr(self.neronet, "onebot_configured", False))),
-            "post_url": getattr(self.neronet, "onebot_post_url", self.onebot_post_url_safe()),
+            "http_port": getattr(nero, "onebot_http_port", self.config.get("onebot_http_port")),
+            "ws_port": getattr(nero, "onebot_ws_port", self.config.get("onebot_ws_port")),
+            "webui_port": getattr(nero, "webui_port", self.config.get("webui_port")),
+            "configured": bool(probe.get("configured", getattr(nero, "onebot_configured", False))),
+            "post_url": getattr(nero, "onebot_post_url", self.onebot_post_url_safe()),
+            "via": "isolated_auto" if nero is self.isolated_neronet else "legacy",
         }
         if probe.get("self_id"):
             out["self_id"] = str(probe["self_id"])
@@ -497,12 +758,21 @@ class BridgeService:
         return str(self.config.get("onebot_post_url") or f"http://127.0.0.1:{int(self.config.get('port', 18095))}/onebot")
 
     def shutdown(self) -> None:
-        """Graceful server shutdown: stop ONLY owned node processes; never QQ/external."""
+        """Graceful server shutdown: stop ONLY owned node processes; never QQ/external.
+
+        The dedicated QQ process is left running (login state survives bridge restart);
+        it is stopped explicitly via POST /qq/isolated/stop or by the user.
+        """
         try:
-            res = self.neronet.stop_bridge()
-            self.log_event("shutdown", {"ok": bool(res.get("ok")), "stopped_count": len(res.get("stopped") or [])})
+            self.isolated_supervisor.stop()
         except Exception:
             pass
+        for label, mgr in (("legacy", self.neronet), ("isolated", self.isolated_neronet)):
+            try:
+                res = mgr.stop_bridge()
+                self.log_event("shutdown", {"ok": bool(res.get("ok")), "stopped_count": len(res.get("stopped") or []), "kind": label})
+            except Exception:
+                pass
 
 
 class _HttpError(Exception):
@@ -616,6 +886,10 @@ def make_handler(service: BridgeService):
                     self._send_json(service.compat_status())
                 elif path == "/qq/installers":
                     self._send_json(service.qq_installers())
+                elif path == "/qq/isolated/status":
+                    self._send_json(service.isolated_status())
+                elif path == "/qq/isolated/qr":
+                    self._send_json(service.isolated_qr())
                 elif path == "/qq/qr":
                     qs = urllib.parse.parse_qs(urllib.parse.urlsplit(self.path).query)
                     hw = (qs.get("hwnd") or [""])[0]
@@ -661,6 +935,18 @@ def make_handler(service: BridgeService):
                     res = service.neronet_install(body)
                 elif path == "/qq/open-qq":
                     res = service.open_qq()
+                elif path == "/qq/isolated/prepare":
+                    res = service.isolated_prepare(body)
+                elif path == "/qq/isolated/launch":
+                    res = service.isolated_launch(body)
+                elif path == "/qq/isolated/stop":
+                    res = service.isolated_stop(body)
+                elif path == "/qq/isolated/update":
+                    res = service.isolated_update(body)
+                elif path == "/qq/isolated/connect":
+                    res = service.isolated_connect(body)
+                elif path == "/qq/isolated/bridge/restart":
+                    res = service.isolated_bridge_restart(body)
                 elif path == "/onebot/call":
                     res = service.onebot_call(body)
                 else:

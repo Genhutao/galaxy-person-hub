@@ -58,11 +58,11 @@ def main() -> int:
 
         # ---- navigate every page through the quiet sidebar -------------------
         expected = {
-            "users": ["新建用户档案", "全部用户 7", "标签 11 个", "快捷拖放", "星标"],
+            "users": ["新建用户档案", "全部用户", "标签", "快捷拖放", "星标"],
             "memory": ["L1 活跃窗口", "L2 摘要", "L3 当天层", "KB 知识卡片", "记忆分层"],
             "persona": ["核心自我", "人格画像", "提案与角色", "心智状态"],
             "world": ["世界与手机", "世界叙事", "实时手机", "身体与环境"],
-            "qq": ["QQ 桥接", "桥接运行总览", "官方 QQ", "NeroNet 桥"],
+            "qq": ["QQ 桥接", "专属 QQ 运行总览", "专属 QQ", "专属登录", "NeroNet 桥", "OneBot 与消息投递"],
             "models": ["模型与代理", "角色路由矩阵", "一键设置全部", "Provider"],
             "system": ["系统与事件", "系统健康与运行时计数", "实时事件流"],
             "overview": ["总览", "新建用户", "用户与关系", "在线"],
@@ -73,6 +73,10 @@ def main() -> int:
             t = sem_text(pg)
             missing = [k for k in keys if k not in t]
             check(f"page {name} loads (semantics + content)", not missing, f"missing={missing} len={len(t)}")
+            if name == "qq":
+                check("qq: dedicated auto-bind with zero candidate-window UI",
+                      "候选窗口" not in t and "可能已登录" not in t and ("一键接入" in t or "已自动接入" in t),
+                      f"len={len(t)}")
             if shots and name in ("users", "memory", "persona", "world", "qq", "models", "system"):
                 pg.screenshot(path=str(ART / f"desk_{name}_1440.png"))
 

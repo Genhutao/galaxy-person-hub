@@ -4,6 +4,14 @@
 > **不依赖 DSH、不依赖 Galaxy Hub、不 import `galaxy_plugin`**；可单独运行，也可被
 > Phone Runtime 通过 `GALAXY_QQ_BRIDGE_URL` 委托、被 `galaxy_standalone` 拉起。
 
+## 0. 推荐用法：专属隔离 QQ 一键自动接入（无候选窗口）
+
+默认推荐主程序使用**专属 QQ 独立副本 + 独立 profile + 独立 NeroNet 数据目录**模式（完整设计见 [`ISOLATED_QQ.md`](ISOLATED_QQ.md)）：
+
+- 一键接口：`POST /qq/isolated/connect`（或点界面「一键接入」）→ 自动准备/启动专属 QQ 登录页 → 用户手机扫码 → 自动捕捉专属进程账号并写入 NeroNet 绑定与 OneBot 配置 → 自动桥接就绪（NeroNet 程序本体缺失时也会后台自动安装）。
+- 全程**无候选窗口选择**、不注入/结束主 QQ；旧 `GET /qq/qr` 在专属模式下也只截专属登录窗并剥离 `candidate_windows`。
+- 桥接就绪后，`/status`、`/onebot/status`、`/onebot/call`、`/qq/configure` 自动路由到隔离 NeroNet 实例（OneBot token 自动配置，无需手动 `/qq/configure`）。
+
 ## 1. 能力
 
 - **官方 QQ 自动准备**：从官方 `pcConfig.json` 解析最新 Windows 版本（实测 `9.9.38`）与

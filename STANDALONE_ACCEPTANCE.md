@@ -272,3 +272,50 @@ python -m galaxy_qq_bridge --home <QQ_HOME> status | ensure [--download-only] | 
 3. 桌面皮肤自动化以浏览器 `desktop_smoke.py`（同一构建、语义驱动）为主；真机验证覆盖启动/窗口 chrome/数据加载/对话框，未做桌面端像素级全流程自动化。
 4. 真机截图含生产路径/身份数据，仅本地 `artifacts/`，不进公开仓库/分发包。
 5. 1100 宽以下 `compact` 布局与高 DPI 多屏未做专项压测；已验证 1440×900、1280×800 与最小 1120×700 约束。
+
+---
+
+## 13. 专属 QQ 直接自动绑定 + NeroNet / OneBot 一键自动接入（2026-12-29）
+
+用户要求：「既然已经做了专属QQ进程那么就不用候选窗口了，直接自动绑定，同时nero和onebot也做好做成一键自动接入」，且不反问、直接全面改完落地。
+
+### 13.1 根因定位
+
+- 用户截图中的「扫码登录 / 可能已登录 QQ 主界面 / 候选窗口 1 个 hwnd 6820344 · QQ · 960×640」来自**尚未替换的旧桌面 exe**（`GalaxyDesktop/galaxy_ui.exe` 旧 PID 16344）以及旧版 `/qq/qr` 启发式 `win_qr.get_qq_qr`（`w>=950,h>=600` 把专属 QQ 主窗口 960×640 误判为“可能已登录主界面”并返回 `candidate_windows`）。而当前专属实例的 320×460 登录页接口 `/qq/isolated/qr` 本就只截专属登录窗。
+- 生产桥进程仍跑在 `_active_neronet()` 接入之前的旧代码，导致 `/status`、`/onebot/status`、`/onebot/call` 打到旧 `<neronet>/data` 返回 `onebot_token_missing`，尽管隔离 NeroNet 实际上已就绪。
+
+### 13.2 本次改动
+
+1. **彻底去候选窗口、直接自动绑定**：
+   - 前端 QQ 页保持零候选窗口/零手动选窗；额外去掉二维码卡上的原始 `hwnd` 徽章，改标「专属进程自动绑定 · 无需选窗口」。
+   - 旧 `GET /qq/qr` 在专属 QQ 运行时默认直接路由到专属登录窗抓取（`via:"isolated_only"`）；未运行时剥离 `candidate_windows` 与「可能已登录主界面」误导文案。
+   - 修正登录态判定：专属可见登录二维码窗在且无主窗口时，即使 profile 数字目录或旧 `account-binding.json` 残留也判为未登录（不隐藏二维码、不提前桥接）；`account-binding.json` 单独存在不再算登录证明。
+2. **NeroNet + OneBot 一键自动接入**：
+   - 一键接口 `POST /qq/isolated/connect` 与后台 supervisor 支持 **NeroNet 程序本体缺失时后台自动安装**（`install_or_update(background=True)`），用户扫码期间预下载安装，装好即桥；Node 缺失明确报 `node_missing`。
+   - 新增 `IsolatedSupervisor.retry_now()`：手动一键重试清零退避后走幂等 `tick()`，不再在桥正在接入（`starting`）时杀掉重启。
+   - 一键 ready 判定除 supervisor 状态外，实时复核 `onebot_probe()`（`get_status`/`get_login_info` 在线与鉴权，`self_id` 与专属账号一致）；`account_mismatch`/`node_missing` 硬错误返回 `ok:false` 和明确中文原因。
+   - 部署并启用 `_active_neronet()` 路由：`/status`、`/qq/status`、`/onebot/status`、`/onebot/call`、`/qq/configure` 以及 Phone Runtime / Outbox 委托 OneBot 调用统一指向隔离桥实例。
+   - 前端主按钮统一为「一键接入」→（已登录 + 桥 ready）「已自动接入」，Hero 区在专属进程运行但未接入时也保留一键入口；OneBot 卡新增「一键自动接入 OneBot / NeroNet」按钮。
+   - 顺带修复通用组件 `GradientButton._buildMinimal` 在 `primary: true` 但 disabled 时深底深字（`#0A1512`）导致按钮看似空白的问题。
+3. **桌面端与 Web 发布**：重编译 `DESKTOP_SKIN=true` 的 `galaxy_ui.exe`，关闭并替换 `I:\AI-myfish-2\GalaxyDesktop` 旧 exe（仅关闭 `galaxy_ui.exe`，未触碰任何 QQ），重启后新进程 PID 19748；正式 legacy Web 重建并部署到生产 `standalone/ui`。
+
+### 13.3 实测结果（生产 `I:\AI-myfish-2\standalone`，2026-12-29 15:50–15:58）
+
+- **后端单测**：`tests/test_qq_isolated.py` **23 passed**（新增一键全流程、NeroNet 自动安装、Node 缺失、换号冲突、残留登录态不误判、去候选窗口、OneBot 隔离路由用例）；`tests/test_qq_bridge.py` **57 passed**（兼容回归全绿）。
+- **Flutter**：`dart analyze` 0 issues；`flutter test` **60/60 passed**（新增“已登录未桥接 → Hero 一键修复至已自动接入且无候选窗口/hwnd”用例）。
+- **桌面皮肤浏览器冒烟**：`desktop_smoke.py` **25/25**（含新增 QQ 页「无候选窗口/可能已登录文案且有一键接入」检查，0 控制台错误）。
+- **真实后端与 OneBot 实测**：
+  - `GET /status` → `onebot.configured:true, probe:{reachable:true, online:true, authenticated:true, self_id:"3423343950"}`（修复前为 `onebot_token_missing`）；
+  - `GET /onebot/status` → `online:true, authenticated:true, via:"isolated_auto", self_id:"3423343950"`；
+  - `POST /onebot/call get_login_info` → `ok:true, user_id:3423343950, nickname:"颂星·挽蝶"`；
+  - 经网关 `POST /gateway/qq/qq/isolated/connect` → `ok:true, action:"ready", message:"专属 QQ 已自动绑定，OneBot + NeroNet 已就绪"`；
+  - `GET /qq/qr` → `logged_in:true, no_qr:true, via:"isolated_only"`，无 `candidate_windows`；
+  - Phone `/qq/status` 委托状态同样显示 OneBot 在线；
+  - 重启全栈后专属 QQ（PID 30780）进程与登录态保留、NeroNet supervisor 自动恢复；个人 QQ 进程仍为 4 个未受影响。
+- **真机与 Web 截图验证**：新桌面 exe 真机窗口截图 `galaxy_ui/docs/screenshots/28_desktop_qq_isolated_autobind.png`（显示专属 QQ 运行总览/已自动接入/OneBot 已就绪，无候选窗口，按钮文字清晰）；正式 Web 截图 `29_web_qq_isolated_autobind.png`（Playwright 验证含专属 QQ 与一键文案、无候选窗口、0 页面错误）。
+
+### 13.4 边界与需用户知悉事项
+
+1. **当前专属账号为 `3423343950`**（QQ 昵称「颂星·挽蝶」）：该号码此前也登录在个人主 QQ 上；专属实例登录同号触发了腾讯官方单点互踢，主 QQ 上该账号已退出（主 QQ 另一个账号 `3493577217` 仍在运行，4 个个人 QQ 进程未受影响）。若希望专属机器人改用独立小号，需停止专属 QQ、清空隔离 `profile` 与 `neronet-data`（NeroNet `account-binding.json` 不可变绑定保护）后重新扫码——这属于账号选择，本次未擅自更换或清除绑定。
+2. NeroNet 自动安装依赖本机可用 Node（>=20，生产用 `I:\AI-myfish-2\runtime\node\node.exe` v24）与 GitHub 可达性；下载失败按 supervisor 退避自动重试并在卡片显示错误。
+3. OneBot 在线探针与 `get_login_info` 已实测；向真实好友/群发消息属于外部可见副作用，未在验证中擅自发送真实测试消息，发送链路（`onebot_call` → 隔离实例）已由鉴权调用与单元测试覆盖。

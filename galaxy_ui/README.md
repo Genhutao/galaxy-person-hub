@@ -48,7 +48,7 @@ Web 产物部署：将 `build/web/` 复制到独立后端 home 的 `ui/` 目录�
 | 总览（极简卡片 / 柔光） | 用户星图（无星点/轨道环的静默星座） |
 |---|---|
 | ![桌面总览](docs/screenshots/20_desktop_overview.jpg) | ![桌面用户](docs/screenshots/21_desktop_users.jpg) |
-| **世界与手机（AI 叙事 + 引用，中性手机屏）** | **QQ 桥接（中性版本卡 + 玉色提示）** |
+| **世界与手机（AI 叙事 + 引用，中性手机屏）** | **QQ 桥接（专属隔离 QQ 进程：独立副本/profile，直接自动绑定账号、零候选窗口；「一键接入」自动完成登录页弹出、NeroNet 自动安装/桥接与 OneBot 自动配置）** |
 | ![桌面世界](docs/screenshots/22_desktop_world.jpg) | ![桌面QQ](docs/screenshots/23_desktop_qq.jpg) |
 | **模型与代理（平卡 + 细边）** | **记忆与知识（中性指标 + 玉色环）** |
 | ![桌面模型](docs/screenshots/24_desktop_models.jpg) | ![桌面记忆](docs/screenshots/25_desktop_memory.jpg) |

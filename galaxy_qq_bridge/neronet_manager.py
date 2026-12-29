@@ -238,6 +238,8 @@ class NeroNetManager:
         onebot_ws_port: Optional[int] = None,
         onebot_post_url: Optional[str] = None,
         github_api_url: Optional[str] = None,
+        data_dir: Optional[os.PathLike | str] = None,
+        deployment_profile: Optional[os.PathLike | str] = None,
         state_dir: Optional[os.PathLike | str] = None,
         download_dir: Optional[os.PathLike | str] = None,
         node_resolver: Optional[Callable[[], Dict[str, Any]]] = None,
@@ -250,12 +252,16 @@ class NeroNetManager:
         qq_processes_fn: Optional[Callable[[], List[Dict[str, Any]]]] = None,
         qq_pids_fn: Optional[Callable[[], List[int]]] = None,
         latest_ttl: float = 600.0,
+        supervisor_wait_sec: float = 6.0,
     ):
         self.home = Path(home)
         self.config = config
         self.install_dir = Path(install_dir or config.get("neronet_dir") or (self.home / "neronet"))
-        self.data_dir = self.install_dir / "data"
+        # Isolated mode uses a separate data dir + deployment profile; legacy
+        # defaults keep the historical <neronet>/data layout untouched.
+        self.data_dir = Path(data_dir) if data_dir else (self.install_dir / "data")
         self.config_dir = self.data_dir / "config"
+        self.deployment_profile = Path(deployment_profile) if deployment_profile else None
         self.state_dir = Path(state_dir) if state_dir else (self.home / "state")
         self.download_dir = Path(download_dir) if download_dir else (self.home / "downloads" / "neronet")
         self.node_path_override = str(node_path or config.get("node_path") or "")
@@ -274,6 +280,7 @@ class NeroNetManager:
         self.qq_processes_fn = qq_processes_fn or win_qr.qq_processes
         self.qq_pids_fn = qq_pids_fn or win_qr.qq_pids
         self.latest_ttl = float(latest_ttl)
+        self.supervisor_wait_sec = float(supervisor_wait_sec)
         self.onebot_configured = False
         self._lock = threading.RLock()
         self._latest_cache: tuple = (0.0, {})
@@ -288,7 +295,8 @@ class NeroNetManager:
         self._owned: List[Dict[str, Any]] = [dict(x) for x in (rt.get("owned") or []) if isinstance(x, dict) and x.get("pid")]
         ls = rt.get("last_start") if isinstance(rt.get("last_start"), dict) else {}
         self._last_start: Dict[str, Any] = {"bot_pid": ls.get("bot_pid"), "admin_pid": ls.get("admin_pid"),
-                                            "started_at": float(ls.get("started_at") or 0.0), "mode": ls.get("mode", "")}
+                                            "started_at": float(ls.get("started_at") or 0.0), "mode": ls.get("mode", ""),
+                                            "trusted_exe": str(ls.get("trusted_exe") or "")}
         self.last_start_args: List[str] = list(rt.get("args") or [])
 
     # --------------------------------------------------------------- paths
@@ -654,9 +662,29 @@ class NeroNetManager:
     def _remove_owned(self, pid: int) -> None:
         self._owned = [e for e in self._owned if int(e.get("pid") or 0) != int(pid)]
 
-    def _verify_owned(self, entry: Dict[str, Any]) -> bool:
-        pid = int(entry.get("pid") or 0)
+    def _read_active_supervisor(self) -> Dict[str, Any]:
+        """NeroNet's launcher exits after ~2-4s; the long-lived node PID is recorded here."""
+        try:
+            d = read_json(self.data_dir / "active-supervisor.json", {})
+            return d if isinstance(d, dict) else {}
+        except Exception:
+            return {}
+
+    def _active_supervisor_pid(self) -> int:
+        d = self._read_active_supervisor()
+        try:
+            pid = int(d.get("pid") or 0)
+        except (TypeError, ValueError):
+            pid = 0
         if pid <= 0:
+            return 0
+        home = str(d.get("home") or "")
+        if home and os.path.normcase(os.path.normpath(home)) != os.path.normcase(os.path.normpath(str(self.data_dir))):
+            return 0
+        return pid
+
+    def _pid_verified_node(self, pid: int, node_path: str) -> bool:
+        if pid <= 0 or not node_path:
             return False
         try:
             if not self.pid_alive_fn(pid):
@@ -664,27 +692,55 @@ class NeroNetManager:
             image = self.process_image_path_fn(pid) or ""
         except Exception:
             return False
-        expected = str(entry.get("node_path") or "")
-        if not image or not expected:
+        if not image:
             return False
-        return os.path.normcase(os.path.normpath(image)) == os.path.normcase(os.path.normpath(expected))
+        return os.path.normcase(os.path.normpath(image)) == os.path.normcase(os.path.normpath(node_path))
+
+    def _resolve_owned_entry(self, entry: Dict[str, Any]) -> Tuple[int, bool, bool]:
+        """Resolve the live PID for an owned bridge entry.
+
+        In deployment/isolated mode the CLI launcher exits and the long-lived
+        supervisor PID is published in ``active-supervisor.json``; prefer and
+        adopt that PID so status/stop track the real node process. Legacy
+        (non-deployment) entries keep the historical launcher PID behaviour.
+        """
+        node_path = str(entry.get("node_path") or "")
+        recorded = int(entry.get("pid") or 0)
+        sup = self._active_supervisor_pid()
+        if sup and self._pid_verified_node(sup, node_path):
+            if sup != recorded:
+                entry["pid"] = sup
+                entry["adopted_supervisor"] = True
+            return sup, True, True
+        if self._pid_verified_node(recorded, node_path):
+            return recorded, True, True
+        alive = False
+        try:
+            alive = bool(self.pid_alive_fn(recorded)) if recorded > 0 else False
+        except Exception:
+            alive = False
+        return recorded, alive, False
+
+    def _verify_owned(self, entry: Dict[str, Any]) -> bool:
+        _pid, alive, verified = self._resolve_owned_entry(entry)
+        return bool(alive and verified)
 
     def owned_summary(self) -> List[Dict[str, Any]]:
         out: List[Dict[str, Any]] = []
+        changed = False
         for e in list(self._owned):
-            pid = int(e.get("pid") or 0)
-            alive = False
-            try:
-                alive = bool(self.pid_alive_fn(pid)) if pid > 0 else False
-            except Exception:
-                alive = False
-            verified = self._verify_owned(e) if alive else False
+            before = int(e.get("pid") or 0)
+            pid, alive, verified = self._resolve_owned_entry(e)
+            if int(e.get("pid") or 0) != before:
+                changed = True
             out.append({
                 "pid": pid, "alive": alive, "owned": True, "verified": verified,
                 "mode": e.get("mode", ""), "admin_pid": e.get("admin_pid"), "bot_pid": e.get("bot_pid"),
                 "started_at": e.get("started_at"), "node_path": e.get("node_path", ""),
                 "args": [str(a) for a in (e.get("args") or [])],
             })
+        if changed:
+            self._persist_runtime()
         return out
 
     def _owned_alive_verified(self) -> List[Dict[str, Any]]:
@@ -715,6 +771,8 @@ class NeroNetManager:
         return {
             "installed": installed,
             "install_dir": str(self.install_dir),
+            "data_dir": str(self.data_dir),
+            "deployment_profile": str(self.deployment_profile) if self.deployment_profile else "",
             "installed_version": installed_ver,
             "latest_version": latest,
             "latest_error": latest_error,
@@ -805,12 +863,23 @@ class NeroNetManager:
         bot_pid: Optional[int] = None,
         admin_pid: Optional[int] = None,
         confirm_inject: bool = False,
+        trusted_exe: str = "",
         _skip_configure: bool = False,
     ) -> Dict[str, Any]:
-        # Safety gate FIRST: never pass -BotPid unless confirm_inject is exactly True.
+        # Safety gate FIRST: never pass -BotPid unless confirm_inject is exactly
+        # True, OR the PID is verified to be the dedicated isolated QQ executable
+        # (main program owns that process; personal QQ can never pass this gate).
+        trusted = False
         if bot_pid is not None and confirm_inject is not True:
-            return {"ok": False, "code": "inject_confirm_required",
-                    "error": "安全门控：指定 bot_pid 接入现有 QQ 必须显式传 confirm_inject=true；否则进入排除现有 QQ 的待机模式"}
+            try:
+                trusted_ok = bool(trusted_exe) and int(bot_pid) > 0 and os.path.normcase(os.path.normpath(self.process_image_path_fn(int(bot_pid)) or "")) == os.path.normcase(os.path.normpath(str(trusted_exe)))
+            except Exception:
+                trusted_ok = False
+            if trusted_ok:
+                trusted = True
+            else:
+                return {"ok": False, "code": "inject_confirm_required",
+                        "error": "安全门控：指定 bot_pid 接入现有 QQ 必须显式传 confirm_inject=true；只有校验为专属隔离 QQ 的进程才允许自动桥接，否则进入排除现有 QQ 的待机模式"}
         try:
             bot_i = int(bot_pid) if bot_pid is not None else None
             admin_i = int(admin_pid) if admin_pid is not None else None
@@ -818,6 +887,8 @@ class NeroNetManager:
             return {"ok": False, "code": "invalid_pid", "error": "bot_pid / admin_pid 必须是正整数"}
         if (bot_i is not None and bot_i <= 0) or (admin_i is not None and admin_i <= 0):
             return {"ok": False, "code": "invalid_pid", "error": "bot_pid / admin_pid 必须是正整数"}
+        if trusted and bot_i is None:
+            trusted = False
         node = self.resolve_node()
         if not node.get("ok"):
             return {"ok": False, "code": str(node.get("code") or "node_missing"), "error": str(node.get("error") or "Node.js 不可用")}
@@ -847,11 +918,15 @@ class NeroNetManager:
         mode = "standby"
         chosen_admin: Optional[int] = admin_i
         args = [node_path, "app/index.mjs", "start"]
+        if self.deployment_profile:
+            # Deployment profile pins qqExecutable to the dedicated isolated
+            # QQ copy and moves NeroNet's data into its own directory.
+            args += ["-DeploymentProfile", str(self.deployment_profile), "-HomeDirectory", str(self.data_dir)]
         if bot_i is not None:
             args += ["-BotPid", str(bot_i)]
             if chosen_admin is not None:
                 args += ["-AdminPid", str(chosen_admin)]
-            mode = "confirmed_bot_pid"
+            mode = "isolated_bot_pid" if trusted else "confirmed_bot_pid"
         else:
             if chosen_admin is None:
                 chosen_admin = self._suggest_admin_pid()
@@ -867,23 +942,43 @@ class NeroNetManager:
         self._write_webui_config()
         env = self._bridge_env(node_path=node_path)
         self._last_start = {"bot_pid": bot_i, "admin_pid": chosen_admin, "started_at": time.time(),
-                            "mode": mode, "confirm_inject": bool(confirm_inject is True and bot_i is not None)}
+                            "mode": mode, "confirm_inject": bool(confirm_inject is True and bot_i is not None),
+                            "trusted_exe": str(trusted_exe or "") if trusted else ""}
         self.last_start_args = list(args)
         try:
             proc = (self.spawn_fn or self._spawn)(args, env)
         except Exception as e:
             return {"ok": False, "code": "bridge_spawn_failed", "error": f"{type(e).__name__}: {clip(str(e), 140)}", "args": args}
-        pid = int(getattr(proc, "pid", 0) or 0)
-        if pid <= 0:
+        launcher_pid = int(getattr(proc, "pid", 0) or 0)
+        if launcher_pid <= 0:
             return {"ok": False, "code": "bridge_spawn_failed", "error": "子进程未返回有效 PID", "args": args}
-        entry = {"pid": pid, "node_path": node_path, "args": list(args), "cwd": str(self.install_dir),
-                 "mode": mode, "started_at": time.time(), "admin_pid": chosen_admin, "bot_pid": bot_i}
+        # Deployment/isolated mode: the launcher exits in ~2-4s and the real node
+        # supervisor PID is published in <data_dir>/active-supervisor.json. Wait
+        # briefly for it (bounded) so start/stop/status track the long-lived PID.
+        sup_pid = 0
+        if self.deployment_profile:
+            deadline = time.time() + max(0.0, self.supervisor_wait_sec)
+            while True:
+                s_pid = self._active_supervisor_pid()
+                if s_pid and self._pid_verified_node(s_pid, node_path):
+                    sup_pid = s_pid
+                    break
+                if time.time() >= deadline:
+                    break
+                time.sleep(0.2)
+        pid = sup_pid or launcher_pid
+        entry = {"pid": pid, "launcher_pid": launcher_pid, "node_path": node_path, "args": list(args),
+                 "cwd": str(self.install_dir), "mode": mode, "started_at": time.time(),
+                 "admin_pid": chosen_admin, "bot_pid": bot_i,
+                 "trusted_exe": str(trusted_exe or "") if trusted else ""}
         self._owned = [e for e in self._owned if int(e.get("pid") or 0) != pid] + [entry]
         self._persist_runtime()
         return {
-            "ok": True, "mode": mode, "pid": pid, "bridge_pid": pid, "admin_pid": chosen_admin,
-            "bot_pid_injected": bot_i, "args": args,
-            "message": "桥已在后台启动（安全待机/未注入个人 QQ）" if bot_i is None else "已按显式确认参数启动桥（-BotPid）",
+            "ok": True, "mode": mode, "pid": pid, "bridge_pid": pid,
+            "launcher_pid": launcher_pid, "supervisor_pid": sup_pid, "admin_pid": chosen_admin,
+            "bot_pid_injected": bot_i, "trusted_exe": str(trusted_exe or "") if trusted else "", "args": args,
+            "message": ("桥已在后台启动（安全待机/未注入个人 QQ）" if bot_i is None else
+                        ("已为专属隔离 QQ 自动启动桥（-BotPid，仅专属 exe 校验通过）" if trusted else "已按显式确认参数启动桥（-BotPid）")),
             "onebot": configure_result,
             "native_note": "Windows 官方 QQ 仍需图形窗口扫码登录；桥本身为无头后台 Node 进程（CREATE_NO_WINDOW）。",
         }
@@ -894,17 +989,12 @@ class NeroNetManager:
         checked: List[Dict[str, Any]] = []
         remaining: List[Dict[str, Any]] = []
         for entry in list(self._owned):
-            pid = int(entry.get("pid") or 0)
-            alive = False
-            try:
-                alive = bool(self.pid_alive_fn(pid)) if pid > 0 else False
-            except Exception:
-                alive = False
+            recorded = int(entry.get("pid") or 0)
+            pid, alive, verified = self._resolve_owned_entry(entry)
             if pid <= 0 or not alive:
-                checked.append({"pid": pid, "alive": False, "owned": True})
-                self._remove_owned(pid)
+                checked.append({"pid": recorded, "alive": False, "owned": True})
+                self._remove_owned(recorded)
                 continue
-            verified = self._verify_owned(entry)
             checked.append({"pid": pid, "alive": True, "owned": verified})
             if not verified:
                 failed.append({"pid": pid, "code": "ownership_unverified", "error": "进程可执行路径与本桥记录的 node 不一致，拒绝结束"})
@@ -918,6 +1008,8 @@ class NeroNetManager:
             if ok:
                 stopped.append(pid)
                 self._remove_owned(pid)
+                if recorded != pid:
+                    self._remove_owned(recorded)
             else:
                 failed.append({"pid": pid, "code": "terminate_failed", "error": "无法结束自有 node 进程"})
                 remaining.append(entry)
@@ -933,9 +1025,31 @@ class NeroNetManager:
             "note": "stop 从不调用系统强杀命令，也不会结束 QQ、外部 NeroNet 或其他非本桥进程。",
         }
 
-    def configure_onebot(self, best_effort: bool = True, restart: Optional[bool] = None) -> Dict[str, Any]:
-        binding = read_json(self.data_dir / "account-binding.json", {})
-        uin = str(binding.get("uin") or "").strip() if isinstance(binding, dict) else ""
+    def _binding_uin(self) -> str:
+        """Read the bound bot uin from NeroNet data without importing private fields."""
+        try:
+            binding = read_json(self.data_dir / "account-binding.json", {})
+        except Exception:
+            return ""
+        def pick(obj: Any) -> str:
+            if isinstance(obj, dict):
+                for k in ("uin", "account", "qq", "user_id", "self_id", "bot_uin", "account_uin"):
+                    v = obj.get(k)
+                    if isinstance(v, (str, int)) and re.fullmatch(r"\d{5,12}", str(v).strip()):
+                        return str(v).strip()
+                for v in obj.values():
+                    got = pick(v)
+                    if got:
+                        return got
+            return ""
+        return pick(binding)
+
+    def configure_onebot(self, best_effort: bool = True, restart: Optional[bool] = None,
+                         uin: Optional[str] = None) -> Dict[str, Any]:
+        uin_s = str(uin or "").strip()
+        if uin_s and not re.fullmatch(r"\d{5,12}", uin_s):
+            return {"ok": False, "code": "invalid_uin", "error": "uin 必须是 5..12 位数字", "onebot_configured": False}
+        uin = uin_s or self._binding_uin()
         if not uin:
             self.onebot_configured = False
             return {"ok": False, "code": "account_not_bound", "onebot_configured": False,
@@ -994,7 +1108,8 @@ class NeroNetManager:
             ls = self._last_start
             sr = self.start_bridge(
                 bot_pid=ls.get("bot_pid"), admin_pid=ls.get("admin_pid"),
-                confirm_inject=bool(ls.get("confirm_inject")), _skip_configure=True,
+                confirm_inject=bool(ls.get("confirm_inject")),
+                trusted_exe=str(ls.get("trusted_exe") or ""), _skip_configure=True,
             )
             restart_info = {"attempted": True, "ok": sr.get("ok"), "mode": sr.get("mode"), "code": sr.get("code", "")}
         return {

@@ -903,7 +903,7 @@ class _TopBarState extends State<_TopBar> {
       case 'world':
         return '分层世界 · 环境与位置 · 模拟手机实时屏幕';
       case 'qq':
-        return '官方 QQ / NeroNet 管理 · 扫码登录 · 受控注入与 OneBot';
+        return '专属隔离 QQ · 扫码登录 · 自动 OneBot / NeroNet 桥接';
       case 'models':
         return '直连 Provider · 主模型与代理路由 · 调用与测试';
       case 'system':

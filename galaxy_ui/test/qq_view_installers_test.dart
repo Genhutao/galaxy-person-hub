@@ -1,48 +1,40 @@
+import 'dart:convert';
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:galaxy_ui/data/repositories/galaxy_repository.dart';
+import 'package:galaxy_ui/data/services/api_client.dart';
 import 'package:galaxy_ui/state/app_controller.dart';
 import 'package:galaxy_ui/state/app_scope.dart';
 import 'package:galaxy_ui/ui/core/theme/galaxy_theme.dart';
 import 'package:galaxy_ui/ui/features/qq/qq_view.dart';
+import 'package:http/http.dart' as http;
+import 'package:http/testing.dart';
 import 'package:material_ui/material_ui.dart';
 
-const String _kCurrentId = 'QQ_9.9.33_260813_x64_01.exe';
-const String _kOtherId = 'QQ_9.9.38_win-x64.exe';
+// 1x1 transparent PNG used as the dedicated login QR payload.
+const String _kPngBase64 =
+    'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==';
 
-Map<String, dynamic> _status({
-  bool running = false,
-  List<int> pids = const [],
-  String installed = '9.9.20',
-  Map<String, dynamic>? lastInstall,
-}) {
+http.Response _jsonResp(Map<String, dynamic> body, [int status = 200]) {
+  return http.Response.bytes(
+    utf8.encode(jsonEncode(body)),
+    status,
+    headers: {'content-type': 'application/json; charset=utf-8'},
+  );
+}
+
+Map<String, dynamic> _legacyStatus() {
   return <String, dynamic>{
     'ok': true,
     'service': 'galaxy-qq-bridge',
     'version': '1.0.0',
     'qq': <String, dynamic>{
-      'ok': true,
       'installed': true,
-      'path': 'C:/Program Files/Tencent/QQNT/QQ.exe',
-      'source': 'registry',
-      'version': installed,
-      'installed_version': installed,
-      'raw_version': '$installed.12345',
-      'version_error': '',
+      'installed_version': '9.9.20',
       'latest_version': '9.9.38',
-      'latest_update_date': '2026-12-16',
-      'latest': <String, dynamic>{'version': '9.9.38'},
-      'latest_error': '',
-      'latest_stale': false,
-      'download_source': '',
-      'selected_version': '',
-      'official_download_unavailable': false,
-      'update_available': installed != '9.9.38',
-      'running': running,
-      'qq_pids': pids,
-      'download': <String, dynamic>{},
-      'last_install': lastInstall ?? <String, dynamic>{},
-      // Backend note is deliberately present in the payload but must not render.
-      'note': '本桥只读检测 QQ，不会启动/关闭/注入任何 QQ 进程；安装仅在无 QQ 运行时自动进行。',
+      'update_available': true,
+      'running': false,
+      'qq_pids': <int>[],
     },
     'neronet': <String, dynamic>{
       'installed': true,
@@ -57,16 +49,12 @@ Map<String, dynamic> _status({
       'webui_port': 15099,
       'webui_url': '',
       'webui_reachable': false,
-      'readiness': <String, dynamic>{
-        'node': true,
-        'installed': true,
-        'bridge': false,
-      },
+      'readiness': <String, dynamic>{'node': true, 'installed': true},
       'onebot_http': <String, dynamic>{
         'reachable': false,
         'online': false,
         'authenticated': false,
-        'code': 'onebot_token_missing',
+        'code': 'account_not_bound',
       },
       'onebot_configured': false,
       'onebot_http_port': 13010,
@@ -74,17 +62,9 @@ Map<String, dynamic> _status({
       'onebot_post_url': '',
       'node': <String, dynamic>{'ok': true, 'version': 'v22.11.0'},
       'node_ok': true,
-      'node_error': '',
-      'download': <String, dynamic>{},
-      'paths': <String, dynamic>{},
-      // native_facts must not be rendered as a "安全约束" card.
-      'native_facts': <String, dynamic>{
-        'stop_only_owned': '停止仅作用于本桥自有进程',
-        'never_kill_qq': '绝不结束任何 QQ 进程',
-      },
       'note': '',
     },
-    'running': <String, dynamic>{'qq': running, 'bridge': false},
+    'running': <String, dynamic>{'qq': false, 'bridge': false},
     'onebot': <String, dynamic>{
       'configured': false,
       'http_port': 13010,
@@ -97,91 +77,168 @@ Map<String, dynamic> _status({
   };
 }
 
-Map<String, dynamic> _installerRow({
-  required String id,
-  required String version,
-  required int bytes,
-  required num downloadedAt,
-  required String source,
-  required String sha,
-  required bool current,
-  dynamic authOk,
-  String authStatus = '',
-  bool reused = false,
-}) {
-  return <String, dynamic>{
-    'id': id,
-    'filename': id,
-    'version': version,
-    'bytes': bytes,
-    'downloaded_at': downloadedAt,
-    'source': source,
-    'sha256': sha,
-    'auth_ok': authOk,
-    'auth_status': authStatus,
-    'current': current,
-    'reused': reused,
-    'ready': true,
-  };
-}
-
-Map<String, dynamic> _installers({
+Map<String, dynamic> _isoPayload({
+  bool prepared = true,
+  bool preparing = false,
+  String prepareState = 'idle',
+  int progress = 0,
   bool running = false,
-  List<int> pids = const [],
-  List<Map<String, dynamic>>? rows,
-  String installed = '9.9.20',
+  bool loggedIn = false,
+  String uin = '',
+  bool updateAvailable = false,
+  String dedicatedVersion = '9.9.38-55539',
+  String sourceVersion = '9.9.38-55539',
+  List<int> pids = const <int>[],
+  List<int> mainPids = const <int>[32296],
+  int personalCount = 3,
+  bool loginWindow = false,
+  String bridgeState = 'stopped',
+  bool bridgeReady = false,
+  bool onebotHttpOk = false,
+  String bridgeError = '',
 }) {
   return <String, dynamic>{
     'ok': true,
-    'downloads_dir': 'C:/Users/PC/.galaxy-qq-bridge/downloads',
-    'running': running,
-    'qq_pids': pids,
-    'current_installer_id': rows == null || rows.isEmpty ? '' : _kCurrentId,
-    'installed_version': installed,
-    'latest_version': '9.9.38',
-    'installers': rows ??
-        <Map<String, dynamic>>[
-          _installerRow(
-            id: _kCurrentId,
-            version: '9.9.33',
-            bytes: 314572800,
-            downloadedAt: 1798000000,
-            source: 'github_mirror',
-            sha: '0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef',
-            current: true,
-            authOk: true,
-            authStatus: 'Valid',
-          ),
-          _installerRow(
-            id: _kOtherId,
-            version: '9.9.38',
-            bytes: 157286400,
-            downloadedAt: 1797000000,
-            source: 'official',
-            sha: 'fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210',
-            current: false,
-            authOk: null,
-          ),
-        ],
+    'isolated': <String, dynamic>{
+      'enabled': true,
+      'dir': 'C:/Users/PC/.galaxy-qq-bridge/isolated',
+      'prepared': prepared,
+      'preparing': preparing,
+      'prepare_state': <String, dynamic>{
+        'state': prepareState,
+        'progress': progress,
+        'message': '',
+        'error': '',
+      },
+      'qq_exe': prepared
+          ? 'C:/Users/PC/.galaxy-qq-bridge/isolated/QQ/QQ.exe'
+          : '',
+      'qq_dir': prepared ? 'C:/Users/PC/.galaxy-qq-bridge/isolated/QQ' : '',
+      'profile_dir': prepared
+          ? 'C:/Users/PC/.galaxy-qq-bridge/isolated/profile'
+          : '',
+      'dedicated_version': dedicatedVersion,
+      'source_path': 'E:/QQ/QQ.exe',
+      'source_version': sourceVersion,
+      'update_available': updateAvailable,
+      'running': running,
+      'pids': pids,
+      'main_pids': mainPids,
+      'personal_count': personalCount,
+      'login_window': loginWindow
+          ? <String, dynamic>{
+              'hwnd': 1052712,
+              'title': 'QQ',
+              'w': 320,
+              'h': 460,
+            }
+          : null,
+      'logged_in': loggedIn,
+      'account_uin': uin,
+      'account_source': loggedIn ? 'cmdline' : 'none',
+      'bound_uin': '',
+      'auto_bridge': true,
+      'launched_at': running ? 1798000000.0 : 0.0,
+      'last_error': '',
+    },
+    'bridge': <String, dynamic>{
+      'auto': true,
+      'state': bridgeState,
+      'ready': bridgeReady,
+      'uin': uin,
+      'pid': bridgeState == 'stopped' ? 0 : 5555,
+      'bot_pid': running && pids.isNotEmpty ? pids.first : 0,
+      'admin_pid': mainPids.isNotEmpty ? mainPids.first : 0,
+      'mode': 'isolated_auto',
+      'onebot_http_ok': onebotHttpOk,
+      'onebot_http_port': 13010,
+      'onebot_ws_port': 13011,
+      'webui_port': 15099,
+      'message': '',
+      'error': bridgeError,
+      'last_action': '',
+    },
   };
 }
 
-class _FakeQqRepo extends GalaxyRepository {
-  Map<String, dynamic> status;
-  Map<String, dynamic> installers;
-  Map<String, dynamic>? installResult;
-  final List<Map<String, dynamic>> installCalls = <Map<String, dynamic>>[];
-  int fetchInstallersCount = 0;
+/// In-memory fake of the QQ bridge HTTP surface (only the isolated endpoints
+/// reach MockClient; legacy fetch methods are overridden on the repository).
+class _Backend {
+  Map<String, dynamic> legacyStatus;
+  Map<String, dynamic>? iso;
+  Map<String, dynamic>? qr;
+  Map<String, dynamic> Function(String path, Map<String, dynamic> body)? onPost;
 
-  _FakeQqRepo({
-    required this.status,
-    required this.installers,
-    this.installResult,
-  });
+  int statusCalls = 0;
+  int isoStatusCalls = 0;
+  int qrCalls = 0;
+  final List<Map<String, dynamic>> posts = <Map<String, dynamic>>[];
+
+  _Backend({required this.legacyStatus, this.iso, this.qr});
+
+  Future<http.Response> handle(http.Request req) async {
+    final tail = req.url.path.replaceFirst('/gateway/qq', '');
+    if (req.method == 'GET') {
+      if (tail == '/qq/isolated/status') {
+        isoStatusCalls++;
+        final cur = iso;
+        if (cur == null) {
+          return _jsonResp(<String, dynamic>{
+            'ok': false,
+            'code': 'http_404',
+            'error': '请求失败（HTTP 404）',
+          }, 404);
+        }
+        return _jsonResp(cur);
+      }
+      if (tail == '/qq/isolated/qr') {
+        qrCalls++;
+        final cur = qr;
+        if (cur == null) {
+          return _jsonResp(<String, dynamic>{
+            'ok': false,
+            'code': 'qq_window_not_found',
+            'message': '未检测到专属 QQ 登录窗口',
+          });
+        }
+        return _jsonResp(cur);
+      }
+      return _jsonResp(<String, dynamic>{
+        'ok': false,
+        'code': 'not_found',
+        'error': 'not found',
+      }, 404);
+    }
+    Map<String, dynamic> body = <String, dynamic>{};
+    try {
+      final decoded = jsonDecode(req.body);
+      if (decoded is Map) body = Map<String, dynamic>.from(decoded);
+    } catch (_) {
+      // ignore malformed body
+    }
+    posts.add(<String, dynamic>{'path': tail, 'body': body});
+    final custom = onPost;
+    if (custom != null) return _jsonResp(custom(tail, body));
+    return _jsonResp(<String, dynamic>{'ok': true});
+  }
+}
+
+class _FakeQqRepo extends GalaxyRepository {
+  final _Backend backend;
+
+  _FakeQqRepo(this.backend)
+    : super(
+        api: ApiClient(
+          client: MockClient(backend.handle),
+          gatewayOrigin: 'http://127.0.0.1:1',
+        ),
+      );
 
   @override
-  Future<Map<String, dynamic>> fetchQqBridgeStatus() async =>
-      Map<String, dynamic>.from(status);
+  Future<Map<String, dynamic>> fetchQqBridgeStatus() async {
+    backend.statusCalls++;
+    return Map<String, dynamic>.from(backend.legacyStatus);
+  }
 
   @override
   Future<Map<String, dynamic>> fetchPhoneQqStatus() async =>
@@ -192,64 +249,25 @@ class _FakeQqRepo extends GalaxyRepository {
       <String, dynamic>{};
 
   @override
-  Future<Map<String, dynamic>> fetchQqQr({int? hwnd}) async => <String, dynamic>{
-    'ok': false,
-    'code': 'qq_window_not_found',
-    'message': '未检测到 QQ 登录窗口',
-  };
-
-  @override
-  Future<Map<String, dynamic>> fetchQqInstallers() async {
-    fetchInstallersCount++;
-    return Map<String, dynamic>.from(installers);
-  }
-
-  @override
-  Future<Map<String, dynamic>> installQqInstaller({
-    String? installerId,
-    String? path,
-    bool update = false,
-  }) async {
-    installCalls.add(<String, dynamic>{
-      'installer_id': installerId,
-      'path': path,
-      'update': update,
-    });
-    final res = Map<String, dynamic>.from(
-      installResult ??
-          <String, dynamic>{
-            'ok': false,
-            'code': 'not_configured',
-            'error': 'no fake install result',
-          },
-    );
-    if (res['ok'] == true) {
-      final nextStatus = Map<String, dynamic>.from(status);
-      final qq = Map<String, dynamic>.from(nextStatus['qq'] as Map);
-      final installedVer = res['installed_version'] ?? qq['installed_version'];
-      qq['installed'] = true;
-      qq['installed_version'] = installedVer;
-      qq['version'] = installedVer;
-      qq['update_available'] = installedVer != qq['latest_version'];
-      qq['last_install'] = <String, dynamic>{
-        'ok': true,
-        'detected_version': installedVer,
-        'installed_version': installedVer,
-        'exe_filename': res['filename'],
-        'installer_id': res['installer_id'],
-        'finished_at': res['finished_at'],
+  Future<Map<String, dynamic>> fetchQqQr({int? hwnd}) async =>
+      <String, dynamic>{
+        'ok': false,
+        'code': 'qq_window_not_found',
+        'message': '未检测到 QQ 登录窗口',
       };
-      nextStatus['qq'] = qq;
-      status = nextStatus;
-    }
-    return res;
+}
+
+Future<void> _settle(WidgetTester tester) async {
+  await tester.pump();
+  for (var i = 0; i < 8; i++) {
+    await tester.pump(const Duration(milliseconds: 60));
   }
 }
 
 Future<void> _pumpQqPage(
   WidgetTester tester, {
   required _FakeQqRepo repo,
-  required Size size,
+  Size size = const Size(1600, 1000),
 }) async {
   tester.view.physicalSize = size;
   tester.view.devicePixelRatio = 1.0;
@@ -265,19 +283,10 @@ Future<void> _pumpQqPage(
       ),
     ),
   );
-  // Post-frame callbacks trigger _load()/_refreshQr(); repeating pulse animations
-  // make pumpAndSettle unsuitable, so pump fixed frames instead.
-  await tester.pump();
-  for (var i = 0; i < 6; i++) {
-    await tester.pump(const Duration(milliseconds: 60));
-  }
+  // Post-frame callbacks trigger _load(); repeating pulse animations make
+  // pumpAndSettle unsuitable, so pump fixed frames instead.
+  await _settle(tester);
   expect(tester.takeException(), isNull);
-}
-
-Future<void> _settle(WidgetTester tester) async {
-  for (var i = 0; i < 8; i++) {
-    await tester.pump(const Duration(milliseconds: 60));
-  }
 }
 
 Future<void> _disposeQqPage(WidgetTester tester) async {
@@ -288,218 +297,624 @@ Future<void> _disposeQqPage(WidgetTester tester) async {
   expect(tester.takeException(), isNull);
 }
 
+bool _enabled(WidgetTester tester, Key key) {
+  final dynamic widget = tester.widget(find.byKey(key));
+  return widget.onPressed != null;
+}
+
+Future<void> _tapKey(WidgetTester tester, Key key) async {
+  final finder = find.byKey(key);
+  await tester.ensureVisible(finder);
+  await tester.pump();
+  await tester.tap(finder);
+  await _settle(tester);
+}
+
+String _statusText(WidgetTester tester) {
+  return tester.widget<Text>(find.byKey(const Key('qq_iso_status_text'))).data ?? '';
+}
+
+List<String> _toastTexts(WidgetTester tester) {
+  final app = AppScope.of(
+    tester.element(find.byType(QqBridgeView)),
+    listen: false,
+  );
+  return app.toasts.map((t) => t.text).toList();
+}
+
 void main() {
-  testWidgets('QQ page strips safety lectures, lists installers and installs a row', (
+  testWidgets('404 isolated status degrades gracefully to legacy bridge view', (
     tester,
   ) async {
-    final repo = _FakeQqRepo(
-      status: _status(),
-      installers: _installers(),
-      installResult: <String, dynamic>{
-        'ok': true,
-        'action': 'installed',
-        'installer_id': _kCurrentId,
-        'filename': _kCurrentId,
-        'used_cached': true,
-        'selected_version': '9.9.33',
-        'installed': true,
-        'installed_version': '9.9.33',
-        'finished_at': 1798000100.0,
-        'message': '已安装 QQ 9.9.33（缓存安装包 $_kCurrentId）。',
-      },
-    );
-    await _pumpQqPage(tester, repo: repo, size: const Size(1600, 1000));
-
-    // Safety lecture blocks are gone (even though the payload still carries them).
-    expect(find.textContaining('仅管理独立桥接程序'), findsNothing);
-    expect(find.textContaining('桥接安全约束'), findsNothing);
-    expect(find.textContaining('native_facts'), findsNothing);
-    expect(find.textContaining('停止仅作用于本桥自有进程'), findsNothing);
-    expect(find.textContaining('绝不结束任何 QQ 进程'), findsNothing);
-    expect(find.textContaining('本桥只读检测 QQ'), findsNothing);
-    expect(find.textContaining('属于你的个人 QQ'), findsNothing);
-    expect(find.textContaining('安全待命只发送'), findsNothing);
-    expect(find.textContaining('安装仅在 QQ 未运行时执行'), findsNothing);
-    expect(find.textContaining('只读检测 + 受控桥接操作'), findsNothing);
-
-    // Simplified functional header/service subtitles remain.
-    expect(find.text('本地桥接 · 安装包、待命与受控注入'), findsOneWidget);
-    expect(find.textContaining('本地桥接服务与运行状态'), findsOneWidget);
-
-    // Installer list section is expanded by default with both cached packages.
-    expect(find.byKey(const Key('qq_installers_section')), findsOneWidget);
-    expect(find.byKey(const Key('qq_installers_toggle')), findsOneWidget);
-    expect(find.text('安装包列表（2）'), findsOneWidget);
-    final currentRow = find.byKey(const Key('qq_installer_row_$_kCurrentId'));
-    final otherRow = find.byKey(const Key('qq_installer_row_$_kOtherId'));
-    expect(currentRow, findsOneWidget);
-    expect(otherRow, findsOneWidget);
-    expect(find.text('QQ 9.9.33'), findsOneWidget);
-    expect(find.text('QQ 9.9.38'), findsOneWidget);
-    expect(find.textContaining('300.0 MB'), findsOneWidget);
-    expect(find.textContaining('GitHub 镜像'), findsWidgets);
-    expect(find.textContaining('SHA-256 0123456789ab…'), findsOneWidget);
-    expect(find.text('当前就绪'), findsOneWidget);
-    expect(find.text('Authenticode 通过'), findsOneWidget);
-    expect(find.text('未校验'), findsOneWidget);
-
-    // Toggle collapses and re-expands the list.
-    final toggle = find.byKey(const Key('qq_installers_toggle'));
-    await tester.ensureVisible(toggle);
-    await tester.pump();
-    await tester.tap(toggle);
-    await tester.pump();
-    expect(currentRow, findsNothing);
-    expect(otherRow, findsNothing);
-    await tester.tap(toggle);
-    await tester.pump();
-    expect(currentRow, findsOneWidget);
-
-    // Row install calls the repository with installerId and streams success state.
-    final installBtn = find.byKey(
-      const Key('qq_installer_install_$_kCurrentId'),
-    );
-    await tester.ensureVisible(installBtn);
-    await tester.pump();
-    final dynamic before = tester.widget(installBtn);
-    expect(before.onPressed, isNotNull);
-    await tester.tap(installBtn);
-    await _settle(tester);
-    expect(repo.installCalls, hasLength(1));
-    expect(repo.installCalls.single['installer_id'], _kCurrentId);
-    expect(repo.installCalls.single['update'], isFalse);
-
-    final app = AppScope.of(tester.element(find.byType(QqBridgeView)), listen: false);
-    expect(
-      app.toasts.map((t) => t.text).join('\n'),
-      contains('已安装 QQ 9.9.33'),
-    );
-    // The "最近安装" row reflects the local/status last_install state.
-    expect(find.textContaining('成功 → 9.9.33'), findsOneWidget);
-    expect(find.text('最近已安装'), findsOneWidget);
-    // Status + installer list were refreshed after the install.
-    expect(repo.fetchInstallersCount, greaterThanOrEqualTo(2));
-    expect(tester.takeException(), isNull);
-
-    await _disposeQqPage(tester);
-  });
-
-  testWidgets('QQ page disables row installs and shows compact running notice (1280x720)', (
-    tester,
-  ) async {
-    final longRows = <Map<String, dynamic>>[
-      ...(_installers()['installers'] as List<Map<String, dynamic>>),
-      _installerRow(
-        id: 'QQ_9.9.38_260813_x64_01_extra_long_cache_name_for_wrap.exe',
-        version: '9.9.38',
-        bytes: 322122547,
-        downloadedAt: 1796000000,
-        source: 'github_mirror',
-        sha: 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',
-        current: false,
-        authOk: false,
-        authStatus: 'HashMismatch',
-      ),
-    ];
-    final repo = _FakeQqRepo(
-      status: _status(running: true, pids: const [9352, 14656, 19240]),
-      installers: _installers(
-        running: true,
-        pids: const [9352, 14656, 19240],
-        rows: longRows,
-      ),
-    );
+    final backend = _Backend(legacyStatus: _legacyStatus(), iso: null);
+    final repo = _FakeQqRepo(backend);
     await _pumpQqPage(tester, repo: repo, size: const Size(1280, 720));
 
-    // Compact functional status + PID chips; old safety sentence is gone.
-    expect(find.text('QQ 运行中 · 3 个进程'), findsOneWidget);
-    expect(find.textContaining('属于你的个人 QQ'), findsNothing);
-    expect(find.textContaining('不会关闭、结束或注入'), findsNothing);
-    expect(find.textContaining('安装更新需先自行退出 QQ'), findsNothing);
-    expect(find.text('PID 9352'), findsWidgets);
-    expect(find.text('PID 14656'), findsWidgets);
-    expect(find.text('PID 19240'), findsWidgets);
-
-    // Short functional hints near the list and the top-level install button.
-    expect(find.text('QQ 运行中，请先退出 QQ'), findsOneWidget);
-    expect(find.text('QQ 运行中，安装前请先退出 QQ'), findsOneWidget);
-    expect(find.text('安装包列表（3）'), findsOneWidget);
-    expect(find.text('Authenticode 未通过'), findsOneWidget);
-    expect(find.textContaining('307.2 MB'), findsOneWidget); // 322122547 B
+    expect(backend.isoStatusCalls, greaterThanOrEqualTo(1));
+    expect(_statusText(tester), '专属 QQ 后端未就绪/旧版桥');
+    expect(
+      find.textContaining('专属 QQ 后端未就绪/旧版桥'),
+      findsWidgets,
+    );
+    expect(find.text('专属 QQ 运行总览'), findsOneWidget);
+    expect(find.text('专属 QQ'), findsOneWidget);
+    expect(find.text('专属登录'), findsOneWidget);
     expect(tester.takeException(), isNull);
 
-    // Disabled while QQ is running: tapping the row control must not call install.
-    final installBtn = find.byKey(
-      const Key('qq_installer_install_$_kCurrentId'),
-    );
-    await tester.ensureVisible(installBtn);
-    await tester.pump();
-    final dynamic btn = tester.widget(installBtn);
-    expect(btn.onPressed, isNull);
-    expect(repo.installCalls, isEmpty);
+    // Old manual/legacy controls are gone from the main UI.
+    expect(find.textContaining('安全待命启动'), findsNothing);
+    expect(find.textContaining('受控注入'), findsNothing);
+    expect(find.textContaining('打开官方 QQ'), findsNothing);
+    expect(find.textContaining('配置 OneBot 接入'), findsNothing);
+    expect(find.textContaining('只读探测 OneBot'), findsNothing);
+    expect(find.text('扫码登录'), findsNothing);
+    expect(find.textContaining('安装包列表'), findsNothing);
+    expect(find.byKey(const Key('qq_install_btn')), findsNothing);
+
+    // Legacy status/outbox panels still render against an old bridge.
+    expect(find.text('OneBot 与消息投递'), findsOneWidget);
+    expect(find.text('QQ 渠道 Outbox'), findsOneWidget);
+    expect(find.text('NeroNet 桥'), findsOneWidget);
+
+    // Isolated actions stay disabled while the endpoint is unavailable.
+    expect(_enabled(tester, const Key('qq_iso_launch')), isFalse);
+    expect(_enabled(tester, const Key('qq_iso_stop')), isFalse);
+    expect(_enabled(tester, const Key('qq_iso_prepare')), isFalse);
+    expect(_enabled(tester, const Key('qq_iso_update')), isFalse);
+    expect(_enabled(tester, const Key('qq_iso_restart_bridge')), isFalse);
+    expect(find.byKey(const Key('qq_iso_qr_refresh')), findsOneWidget);
+
+    // Isolated status is polled every ~2s while mounted.
+    final before = backend.isoStatusCalls;
+    await tester.pump(const Duration(seconds: 2));
+    await _settle(tester);
+    expect(backend.isoStatusCalls, greaterThan(before));
+    expect(tester.takeException(), isNull);
+
+    // Manual refresh button still works.
+    final statusBefore = backend.statusCalls;
+    await _tapKey(tester, const Key('qq_refresh_btn'));
+    expect(backend.statusCalls, greaterThan(statusBefore));
+    expect(_toastTexts(tester).join('\n'), contains('QQ 桥接状态已刷新'));
     expect(tester.takeException(), isNull);
 
     await _disposeQqPage(tester);
   });
 
-  testWidgets('QQ page shows compact empty list and reports pending/error toasts', (
+  testWidgets('prepared isolated instance shows status, facts and action states', (
     tester,
   ) async {
-    final emptyRepo = _FakeQqRepo(
-      status: _status(),
-      installers: _installers(rows: <Map<String, dynamic>>[]),
+    final backend = _Backend(
+      legacyStatus: _legacyStatus(),
+      iso: _isoPayload(
+        prepared: true,
+        pids: const <int>[],
+        mainPids: const <int>[32296, 40120],
+        personalCount: 4,
+        dedicatedVersion: '9.9.38-55539',
+        sourceVersion: '9.9.38-55539',
+      ),
     );
-    await _pumpQqPage(tester, repo: emptyRepo, size: const Size(1280, 720));
-    expect(find.text('安装包列表（0）'), findsOneWidget);
-    expect(find.text('暂无已下载的安装包；点击「下载安装包」获取。'), findsOneWidget);
-    expect(tester.takeException(), isNull);
-    await _disposeQqPage(tester);
+    final repo = _FakeQqRepo(backend);
+    await _pumpQqPage(tester, repo: repo);
 
-    // Pending install (QQ started just before click) -> friendly warning toast.
-    final pendingRepo = _FakeQqRepo(
-      status: _status(),
-      installers: _installers(),
-      installResult: <String, dynamic>{
+    expect(_statusText(tester), '已就绪');
+    expect(find.text('专属 QQ 运行总览'), findsOneWidget);
+    expect(find.text('专属 QQ'), findsOneWidget);
+    expect(find.text('专属登录'), findsOneWidget);
+    expect(find.text('专属 QQ 已停止'), findsOneWidget);
+    expect(find.text('专属账号 未登录'), findsOneWidget);
+    expect(find.textContaining('未桥接'), findsWidgets);
+
+    // Isolation facts.
+    expect(find.textContaining('专属进程 0 · 主 QQ 4 个不受影响'), findsOneWidget);
+    expect(
+      find.text('C:/Users/PC/.galaxy-qq-bridge/isolated/QQ/QQ.exe'),
+      findsOneWidget,
+    );
+    expect(
+      find.text('C:/Users/PC/.galaxy-qq-bridge/isolated/profile'),
+      findsOneWidget,
+    );
+    expect(find.text('E:/QQ/QQ.exe'), findsOneWidget);
+    expect(find.text('9.9.38-55539'), findsWidgets);
+    expect(
+      find.textContaining('只操作专属副本/profile，不启动/注入/结束主 QQ'),
+      findsOneWidget,
+    );
+    expect(find.textContaining('与官方源版本一致'), findsOneWidget);
+
+    // Action enablement: launch/update enabled; stop/prepare/restart disabled.
+    expect(_enabled(tester, const Key('qq_iso_launch')), isTrue);
+    expect(_enabled(tester, const Key('qq_iso_stop')), isFalse);
+    expect(_enabled(tester, const Key('qq_iso_prepare')), isFalse);
+    expect(_enabled(tester, const Key('qq_iso_update')), isTrue);
+    expect(_enabled(tester, const Key('qq_iso_restart_bridge')), isFalse);
+    expect(find.byKey(const Key('qq_iso_qr_refresh')), findsOneWidget);
+    expect(_enabled(tester, const Key('qq_iso_qr_refresh')), isFalse);
+    expect(find.text('一键接入'), findsWidgets);
+    expect(find.text('停止专属 QQ'), findsWidgets);
+    expect(find.text('准备专属 QQ'), findsOneWidget);
+    expect(find.text('更新专属 QQ'), findsOneWidget);
+    expect(find.text('重新桥接'), findsWidgets);
+
+    // Login panel explains the dedicated login window and main-QQ safety.
+    expect(find.text('专属登录窗口尚未打开'), findsOneWidget);
+    expect(
+      find.textContaining('主 QQ 不受影响，也不会自动登录主 QQ 账号'),
+      findsWidgets,
+    );
+    // No QR polling while not running.
+    expect(backend.qrCalls, 0);
+    expect(find.byKey(const Key('qq_iso_qr_image')), findsNothing);
+    expect(tester.takeException(), isNull);
+
+    await _disposeQqPage(tester);
+  });
+
+  testWidgets('launch auto-prepares, then polls dedicated QR and auto-bridges after login', (
+    tester,
+  ) async {
+    final backend = _Backend(
+      legacyStatus: _legacyStatus(),
+      iso: _isoPayload(prepared: false, prepareState: 'idle'),
+      qr: null,
+    );
+    backend.onPost = (path, body) {
+      if (path == '/qq/isolated/connect') {
+        backend.iso = _isoPayload(
+          prepared: false,
+          preparing: true,
+          prepareState: 'copying',
+          progress: 42,
+        );
+        return <String, dynamic>{
+          'ok': true,
+          'preparing': true,
+          'launch_pending': true,
+          'message': '正在准备专属 QQ（复制安装），完成后自动弹出专属登录页',
+        };
+      }
+      return <String, dynamic>{'ok': true};
+    };
+    final repo = _FakeQqRepo(backend);
+    await _pumpQqPage(tester, repo: repo);
+    expect(_statusText(tester), '未准备');
+    expect(_enabled(tester, const Key('qq_iso_launch')), isTrue);
+    expect(_enabled(tester, const Key('qq_iso_prepare')), isTrue);
+
+    await _tapKey(tester, const Key('qq_iso_launch'));
+    final launchPost = backend.posts.firstWhere(
+      (p) => p['path'] == '/qq/isolated/connect',
+    );
+    expect(launchPost['body'], isEmpty);
+    expect(
+      _toastTexts(tester).join('\n'),
+      contains('正在准备专属 QQ（复制安装），完成后自动弹出登录页'),
+    );
+    expect(_statusText(tester), '复制中 42%');
+    expect(
+      find.textContaining('正在准备专属 QQ（复制安装），完成后自动弹出登录页'),
+      findsWidgets,
+    );
+    expect(_enabled(tester, const Key('qq_iso_launch')), isFalse);
+    expect(_enabled(tester, const Key('qq_iso_prepare')), isFalse);
+    expect(find.byKey(const Key('qq_iso_qr_image')), findsNothing);
+
+    // Copy completes; dedicated QQ pops its login window; QR becomes available.
+    backend.iso = _isoPayload(
+      prepared: true,
+      running: true,
+      pids: const <int>[4242],
+      mainPids: const <int>[32296],
+      personalCount: 3,
+      loginWindow: true,
+    );
+    backend.qr = <String, dynamic>{
+      'ok': true,
+      'logged_in': false,
+      'hwnd': 1052712,
+      'width': 320,
+      'height': 460,
+      'qr_image_data_url': 'data:image/png;base64,$_kPngBase64',
+    };
+    await tester.pump(const Duration(seconds: 2));
+    await _settle(tester);
+
+    expect(_statusText(tester), '登录页已打开');
+    expect(find.byKey(const Key('qq_iso_qr_image')), findsOneWidget);
+    expect(
+      find.text('请用手机 QQ 扫码登录专属实例；不会自动登录主 QQ 账号'),
+      findsOneWidget,
+    );
+    expect(find.textContaining('专属登录窗口'), findsWidgets);
+    expect(_enabled(tester, const Key('qq_iso_stop')), isTrue);
+    expect(_enabled(tester, const Key('qq_iso_restart_bridge')), isTrue);
+    expect(_enabled(tester, const Key('qq_iso_qr_refresh')), isTrue);
+    expect(tester.takeException(), isNull);
+
+    final qrCalls = backend.qrCalls;
+    expect(qrCalls, greaterThanOrEqualTo(1));
+    // Polls the dedicated login window QR about every 1.8s.
+    await tester.pump(const Duration(milliseconds: 1900));
+    await _settle(tester);
+    expect(backend.qrCalls, greaterThan(qrCalls));
+
+    // Manual QR refresh works too.
+    final beforeManual = backend.qrCalls;
+    await _tapKey(tester, const Key('qq_iso_qr_refresh'));
+    expect(backend.qrCalls, greaterThan(beforeManual));
+    expect(
+      _toastTexts(tester).join('\n'),
+      contains('已刷新专属 QQ 登录二维码'),
+    );
+
+    // Login detected: success state + automatic bridging (starting).
+    backend.iso = _isoPayload(
+      prepared: true,
+      running: true,
+      loggedIn: true,
+      uin: '123456789',
+      pids: const <int>[4242],
+      mainPids: const <int>[32296],
+      personalCount: 3,
+      loginWindow: false,
+      bridgeState: 'starting',
+      bridgeReady: false,
+    );
+    backend.qr = null;
+    await tester.pump(const Duration(seconds: 2));
+    await _settle(tester);
+
+    expect(_statusText(tester), '已登录');
+    expect(find.text('专属 QQ 已登录：123456789'), findsOneWidget);
+    expect(find.text('正在自动桥接 OneBot + NeroNet…'), findsOneWidget);
+    expect(find.text('专属账号 123456789'), findsWidgets);
+    expect(find.textContaining('自动桥接中'), findsWidgets);
+    expect(find.byKey(const Key('qq_iso_qr_image')), findsNothing);
+    expect(_enabled(tester, const Key('qq_iso_qr_refresh')), isFalse);
+    expect(tester.takeException(), isNull);
+
+    // No more QR polling once logged in.
+    final afterLogin = backend.qrCalls;
+    await tester.pump(const Duration(milliseconds: 2200));
+    await _settle(tester);
+    expect(backend.qrCalls, afterLogin);
+
+    // Bridge becomes ready.
+    backend.iso = _isoPayload(
+      prepared: true,
+      running: true,
+      loggedIn: true,
+      uin: '123456789',
+      pids: const <int>[4242],
+      mainPids: const <int>[32296],
+      personalCount: 3,
+      bridgeState: 'ready',
+      bridgeReady: true,
+      onebotHttpOk: true,
+    );
+    await tester.pump(const Duration(seconds: 2));
+    await _settle(tester);
+
+    expect(find.text('桥接已就绪'), findsOneWidget);
+    expect(find.text('OneBot 已就绪'), findsWidgets);
+    expect(find.text('OneBot HTTP'), findsWidgets);
+    expect(find.text('可达'), findsWidgets);
+    expect(find.text('123456789'), findsWidgets);
+    expect(tester.takeException(), isNull);
+
+    await _disposeQqPage(tester);
+  });
+
+  testWidgets('QR errors and missing login window are handled gracefully', (
+    tester,
+  ) async {
+    final backend = _Backend(
+      legacyStatus: _legacyStatus(),
+      iso: _isoPayload(
+        prepared: true,
+        running: true,
+        pids: const <int>[4242],
+        loginWindow: true,
+      ),
+      qr: <String, dynamic>{
         'ok': false,
-        'code': 'pending_install',
-        'pending_install': true,
-        'action': 'pending_install',
-        'reason': 'qq_running',
-        'installer_id': _kCurrentId,
-        'message': 'QQ 正在运行，请先退出 QQ 后再安装。',
+        'code': 'qq_window_not_found',
+        'message': '未检测到专属 QQ 登录窗口',
       },
     );
-    await _pumpQqPage(tester, repo: pendingRepo, size: const Size(1280, 720));
-    final installBtn = find.byKey(
-      const Key('qq_installer_install_$_kCurrentId'),
-    );
-    await tester.ensureVisible(installBtn);
-    await tester.pump();
-    await tester.tap(installBtn);
+    final repo = _FakeQqRepo(backend);
+    await _pumpQqPage(tester, repo: repo);
+
+    await tester.pump(const Duration(seconds: 2));
     await _settle(tester);
-    expect(pendingRepo.installCalls, hasLength(1));
-    var app = AppScope.of(tester.element(find.byType(QqBridgeView)), listen: false);
+    expect(backend.qrCalls, greaterThanOrEqualTo(1));
+    expect(find.byKey(const Key('qq_iso_qr_image')), findsNothing);
     expect(
-      app.toasts.map((t) => t.text).join('\n'),
-      contains('QQ 正在运行，请先退出 QQ 后再安装'),
+      find.text('未检测到专属登录窗口，点「一键接入」'),
+      findsOneWidget,
     );
     expect(tester.takeException(), isNull);
 
-    // Other errors surface the server message.
-    pendingRepo.installResult = <String, dynamic>{
-      'ok': false,
-      'code': 'qq_signature_invalid',
-      'error': '拒绝安装：Authenticode 校验失败',
-      'action': 'signature_rejected',
-    };
-    await tester.tap(installBtn);
-    await _settle(tester);
-    app = AppScope.of(tester.element(find.byType(QqBridgeView)), listen: false);
-    expect(
-      app.toasts.map((t) => t.text).join('\n'),
-      contains('拒绝安装：Authenticode 校验失败'),
+    // Running without a visible login window: same actionable hint, no polling.
+    backend.iso = _isoPayload(
+      prepared: true,
+      running: true,
+      pids: const <int>[4242],
+      loginWindow: false,
     );
+    backend.qr = null;
+    await tester.pump(const Duration(seconds: 2));
+    await _settle(tester);
+    final calls = backend.qrCalls;
+    await tester.pump(const Duration(milliseconds: 2200));
+    await _settle(tester);
+    expect(backend.qrCalls, calls);
+    expect(
+      find.text('未检测到专属登录窗口，点「一键接入」'),
+      findsOneWidget,
+    );
+    expect(find.textContaining('主 QQ 不受影响'), findsWidgets);
     expect(tester.takeException(), isNull);
+
+    await _disposeQqPage(tester);
+  });
+
+  testWidgets('prepare, update, restart bridge and stop post the isolated endpoints', (
+    tester,
+  ) async {
+    final backend = _Backend(
+      legacyStatus: _legacyStatus(),
+      iso: _isoPayload(prepared: false, prepareState: 'idle'),
+    );
+    backend.onPost = (path, body) {
+      if (path == '/qq/isolated/prepare') {
+        backend.iso = _isoPayload(
+          prepared: false,
+          preparing: true,
+          prepareState: 'copying',
+          progress: 10,
+        );
+        return <String, dynamic>{
+          'ok': true,
+          'started': true,
+          'preparing': true,
+        };
+      }
+      return <String, dynamic>{'ok': true};
+    };
+    final repo = _FakeQqRepo(backend);
+    await _pumpQqPage(tester, repo: repo);
+
+    // Prepare when not prepared.
+    await _tapKey(tester, const Key('qq_iso_prepare'));
+    var post = backend.posts.last;
+    expect(post['path'], '/qq/isolated/prepare');
+    expect(post['body'], <String, dynamic>{'force': false});
+    expect(_statusText(tester), '复制中 10%');
+    expect(find.textContaining('正在准备专属 QQ（复制安装）'), findsWidgets);
+    expect(_enabled(tester, const Key('qq_iso_prepare')), isFalse);
+
+    // Prepared + running + logged in + update available + bridge ready.
+    backend.iso = _isoPayload(
+      prepared: true,
+      running: true,
+      loggedIn: true,
+      uin: '123456789',
+      updateAvailable: true,
+      dedicatedVersion: '9.9.33-55539',
+      sourceVersion: '9.9.38-55539',
+      pids: const <int>[4242],
+      mainPids: const <int>[32296],
+      personalCount: 5,
+      bridgeState: 'ready',
+      bridgeReady: true,
+      onebotHttpOk: true,
+    );
+    await tester.pump(const Duration(seconds: 2));
+    await _settle(tester);
+    expect(_statusText(tester), '已登录');
+    expect(find.textContaining('官方源有更新版本'), findsOneWidget);
+    expect(find.text('9.9.33-55539'), findsWidgets);
+    expect(find.text('9.9.38-55539'), findsWidgets);
+    expect(_enabled(tester, const Key('qq_iso_update')), isTrue);
+    expect(_enabled(tester, const Key('qq_iso_restart_bridge')), isTrue);
+    expect(_enabled(tester, const Key('qq_iso_stop')), isTrue);
+
+    backend.onPost = (path, body) {
+      if (path == '/qq/isolated/update') {
+        backend.iso = _isoPayload(
+          prepared: true,
+          preparing: true,
+          prepareState: 'copying',
+          progress: 30,
+          running: false,
+          loggedIn: false,
+          updateAvailable: true,
+          dedicatedVersion: '9.9.33-55539',
+          sourceVersion: '9.9.38-55539',
+        );
+        return <String, dynamic>{
+          'ok': true,
+          'started': true,
+          'state': 'copying',
+          'relaunch': true,
+        };
+      }
+      if (path == '/qq/isolated/bridge/restart') {
+        return <String, dynamic>{
+          'ok': true,
+          'started': true,
+          'message': '已触发重新自动桥接',
+        };
+      }
+      if (path == '/qq/isolated/stop') {
+        backend.iso = _isoPayload(
+          prepared: true,
+          running: false,
+          loggedIn: false,
+          updateAvailable: false,
+        );
+        return <String, dynamic>{
+          'ok': true,
+          'stopped_pids': <int>[4242],
+          'bridge_stopped': <int>[5555],
+          'personal_untouched': true,
+          'personal_count': 5,
+        };
+      }
+      return <String, dynamic>{'ok': true};
+    };
+
+    // Update -> background copying, relaunch requested because it was running.
+    await _tapKey(tester, const Key('qq_iso_update'));
+    post = backend.posts.last;
+    expect(post['path'], '/qq/isolated/update');
+    expect(post['body'], <String, dynamic>{'relaunch': true});
+    expect(
+      _toastTexts(tester).join('\n'),
+      contains('已开始更新专属 QQ（同步官方源）'),
+    );
+    expect(_statusText(tester), '复制中 30%');
+    expect(
+      find.textContaining('正在更新专属 QQ（同步官方源），完成后自动重启专属实例'),
+      findsWidgets,
+    );
+    expect(_enabled(tester, const Key('qq_iso_update')), isFalse);
+    expect(_enabled(tester, const Key('qq_iso_launch')), isFalse);
+
+    // Back to running/ready: restart bridge.
+    backend.iso = _isoPayload(
+      prepared: true,
+      running: true,
+      loggedIn: true,
+      uin: '123456789',
+      pids: const <int>[4242],
+      mainPids: const <int>[32296],
+      personalCount: 5,
+      bridgeState: 'ready',
+      bridgeReady: true,
+      onebotHttpOk: true,
+    );
+    await tester.pump(const Duration(seconds: 2));
+    await _settle(tester);
+    await _tapKey(tester, const Key('qq_iso_restart_bridge'));
+    post = backend.posts.last;
+    expect(post['path'], '/qq/isolated/bridge/restart');
+    expect(post['body'], isEmpty);
+    expect(_toastTexts(tester).join('\n'), contains('已触发重新自动桥接'));
+
+    // Stop dedicated QQ only.
+    await _tapKey(tester, const Key('qq_iso_stop'));
+    post = backend.posts.last;
+    expect(post['path'], '/qq/isolated/stop');
+    expect(post['body'], isEmpty);
+    expect(
+      _toastTexts(tester).join('\n'),
+      contains('已停止专属进程 1 个 + 本桥自有进程 1 个；主 QQ 5 个进程不受影响'),
+    );
+    expect(_statusText(tester), '已就绪');
+    expect(find.text('专属 QQ 已停止'), findsOneWidget);
+    expect(_enabled(tester, const Key('qq_iso_stop')), isFalse);
+    expect(tester.takeException(), isNull);
+
+    await _disposeQqPage(tester);
+  });
+
+  testWidgets('isolated page stays calm at 1280x720 (compact desktop viewport)', (
+    tester,
+  ) async {
+    final backend = _Backend(
+      legacyStatus: _legacyStatus(),
+      iso: _isoPayload(
+        prepared: true,
+        running: true,
+        loggedIn: true,
+        uin: '123456789',
+        bridgeState: 'ready',
+        bridgeReady: true,
+        onebotHttpOk: true,
+        pids: const <int>[4242, 4310],
+        mainPids: const <int>[4242],
+        personalCount: 8,
+      ),
+    );
+    final repo = _FakeQqRepo(backend);
+    await _pumpQqPage(tester, repo: repo, size: const Size(1280, 720));
+
+    expect(find.text('专属 QQ 运行总览'), findsOneWidget);
+    expect(find.text('专属 QQ 已登录：123456789'), findsOneWidget);
+    expect(find.text('桥接已就绪'), findsOneWidget);
+    expect(find.text('专属进程 2 · 主 QQ 8 个不受影响'), findsOneWidget);
+    expect(find.text('专属主进程 PID 4242'), findsOneWidget);
+    expect(find.text('专属 PID 4310'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+
+    await _disposeQqPage(tester);
+  });
+
+  testWidgets('dedicated process auto-binds without candidate windows and one-click heals bridge', (
+    tester,
+  ) async {
+    final backend = _Backend(
+      legacyStatus: _legacyStatus(),
+      iso: _isoPayload(
+        prepared: true,
+        running: true,
+        loggedIn: true,
+        uin: '3423343950',
+        pids: const <int>[30780],
+        mainPids: const <int>[30780],
+        bridgeState: 'error',
+        bridgeReady: false,
+        onebotHttpOk: false,
+        bridgeError: '模拟桥异常',
+      ),
+    );
+    backend.onPost = (path, body) {
+      if (path == '/qq/isolated/connect') {
+        backend.iso = _isoPayload(
+          prepared: true,
+          running: true,
+          loggedIn: true,
+          uin: '3423343950',
+          pids: const <int>[30780],
+          mainPids: const <int>[30780],
+          bridgeState: 'ready',
+          bridgeReady: true,
+          onebotHttpOk: true,
+        );
+        return <String, dynamic>{
+          'ok': true,
+          'action': 'ready',
+          'logged_in': true,
+          'account_uin': '3423343950',
+        };
+      }
+      return <String, dynamic>{'ok': true};
+    };
+    final repo = _FakeQqRepo(backend);
+    await _pumpQqPage(tester, repo: repo);
+
+    // No candidate window UI or raw window handles anywhere.
+    expect(find.textContaining('候选窗口'), findsNothing);
+    expect(find.textContaining('hwnd '), findsNothing);
+
+    // Even with dedicated QQ running, hero one-click button remains enabled until bridged.
+    final heroBtn = find.byKey(const Key('qq_hero_connect'));
+    expect(heroBtn, findsOneWidget);
+    expect(_enabled(tester, const Key('qq_hero_connect')), isTrue);
+    expect(_enabled(tester, const Key('qq_iso_launch')), isTrue);
+    expect(find.text('一键接入'), findsWidgets);
+
+    await _tapKey(tester, const Key('qq_hero_connect'));
+    expect(
+      backend.posts.where((p) => p['path'] == '/qq/isolated/connect').length,
+      1,
+    );
+    expect(find.text('已自动接入'), findsWidgets);
+    expect(_enabled(tester, const Key('qq_iso_launch')), isFalse);
 
     await _disposeQqPage(tester);
   });

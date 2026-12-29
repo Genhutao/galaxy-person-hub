@@ -434,3 +434,26 @@ def qq_processes(extra_candidates: Optional[List[str]] = None) -> List[Dict[str,
             "visible": bool(best.get("visible")),
         })
     return out
+
+def qq_process_details() -> List[Dict[str, Any]]:
+    """Read-only snapshot of QQ.exe processes: pid, full image path, command line, main flag.
+
+    Pure ctypes (Toolhelp + QueryFullProcessImageNameW + PEB command-line read). Used to
+    separate the dedicated isolated QQ copy (full image path) from personal QQ without
+    ever acting on the latter. No chat/UI content is read.
+    """
+    from . import winproc
+    out: List[Dict[str, Any]] = []
+    for pid in qq_pids():
+        try:
+            path = winproc.process_image_path(pid) or ""
+        except Exception:
+            path = ""
+        try:
+            cmd = winproc.process_command_line(pid) or ""
+        except Exception:
+            cmd = ""
+        main = bool(path) and ("--type=" not in cmd)
+        out.append({"pid": int(pid), "path": path, "command_line": cmd, "main": main})
+    return out
+
